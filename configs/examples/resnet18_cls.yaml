@@ -1,0 +1,53 @@
+task: classification
+
+run:
+  seed: 42
+  device: auto
+
+model:
+  builder: torchvision.resnet18
+  weights: IMAGENET1K_V1
+  num_classes: null
+  example_input:
+    shape: [1, 3, 224, 224]
+
+data:
+  plugin: data_plugins.imagefolder
+  root: data/dataset
+  train_dir: train
+  val_dir: val
+  batch_size: 32
+  num_workers: 0
+  image_size: 224
+
+pre_adapt:
+  enabled: true
+  epochs: 5
+  lr: 0.001
+  optimizer: adamw
+  trainable_modules:
+    - fc
+
+pruning:
+  importance: importance.builtin_l1
+  importance_kwargs: {}
+  ratio: 0.3
+  ratio_by_module: {}
+  ignored_modules:
+    - fc
+  root_module_types:
+    - Conv2d
+  iterative_steps: 2
+  round_to: 8
+
+finetune:
+  epochs: 5
+  lr: 0.001
+  optimizer: adamw
+
+eval:
+  metrics: []
+  custom_metrics: []
+
+output:
+  save_checkpoints: true

@@ -1,0 +1,46 @@
+task: detection
+
+run:
+  seed: 42
+  device: auto
+
+model:
+  builder: model_plugins.template_detector
+  weights: null
+  example_input:
+    shape: [1, 3, 640, 640]
+
+data:
+  plugin: data_plugins.template_dataloader
+  batch_size: 4
+
+pre_adapt:
+  enabled: true
+  epochs: 1
+  lr: 0.001
+  optimizer: adamw
+  trainable_modules:
+    - head
+
+pruning:
+  importance: importance.builtin_l1
+  ratio: 0.3
+  ignored_modules:
+    - head
+  root_module_types:
+    - Conv2d
+  iterative_steps: 1
+  round_to: 8
+
+finetune:
+  epochs: 1
+  lr: 0.001
+  optimizer: adamw
+
+eval:
+  metrics:
+    - metrics.template_coco_map
+  custom_metrics: []
+
+output:
+  save_checkpoints: true

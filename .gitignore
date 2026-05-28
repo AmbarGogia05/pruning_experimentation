@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+
+checkpoints/
+results/
+
+# User datasets (keep data/README.md)
+data/dataset/*
+!data/dataset/.gitkeep
+
+*.pt
+*.pth
+*.ckpt
