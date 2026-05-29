@@ -5,11 +5,11 @@ import argparse
 
 import torch.nn as nn
 
-from pruning_experimentation.config import load_config
-from pruning_experimentation.model.build import build_model
-from pruning_experimentation.model.resolve import list_prunable_modules
-from pruning_experimentation.registry import ensure_project_on_path
-from pruning_experimentation.utils import pick_device
+from prune_runner.config import load_config
+from prune_runner.model.build import build_model
+from prune_runner.model.resolve import list_prunable_modules
+from prune_runner.registry import ensure_project_on_path
+from prune_runner.utils import pick_device
 
 
 def main() -> None:

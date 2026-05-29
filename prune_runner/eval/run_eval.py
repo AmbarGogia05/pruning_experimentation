@@ -3,10 +3,10 @@ from __future__ import annotations
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from pruning_experimentation.config import ExperimentConfig
-from pruning_experimentation.eval.classification import evaluate_classification
-from pruning_experimentation.eval.detection import evaluate_detection
-from pruning_experimentation.registry import load_plugin
+from prune_runner.config import ExperimentConfig
+from prune_runner.eval.classification import evaluate_classification
+from prune_runner.eval.detection import evaluate_detection
+from prune_runner.registry import load_plugin
 
 
 def run_eval(

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import argparse
 
-from pruning_experimentation.pipeline import run_experiment
-from pruning_experimentation.registry import ensure_project_on_path
+from prune_runner.pipeline import run_experiment
+from prune_runner.registry import ensure_project_on_path
 
 
 def main() -> None:

@@ -6,7 +6,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from pruning_experimentation.results.writer import unique_path
+from prune_runner.results.writer import unique_path
 
 
 def save_training_checkpoint(

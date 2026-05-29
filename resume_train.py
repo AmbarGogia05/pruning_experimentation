@@ -18,16 +18,16 @@ import torch
 
 from pathlib import Path
 
-from pruning_experimentation.config import load_config
-from pruning_experimentation.eval.run_eval import run_eval
-from pruning_experimentation.model.build import build_model
-from pruning_experimentation.pipeline import _load_dataloaders
-from pruning_experimentation.registry import ensure_project_on_path
-from pruning_experimentation.train.checkpoint import load_training_checkpoint, save_stage_checkpoint
-from pruning_experimentation.train.config import TrainConfig
-from pruning_experimentation.train.loop import train_with_config, make_optimizer
-from pruning_experimentation.train.step import get_training_step
-from pruning_experimentation.utils import pick_device, seed_everything
+from prune_runner.config import load_config
+from prune_runner.eval.run_eval import run_eval
+from prune_runner.model.build import build_model
+from prune_runner.pipeline import _load_dataloaders
+from prune_runner.registry import ensure_project_on_path
+from prune_runner.train.checkpoint import load_training_checkpoint, save_stage_checkpoint
+from prune_runner.train.config import TrainConfig
+from prune_runner.train.loop import train_with_config, make_optimizer
+from prune_runner.train.step import get_training_step
+from prune_runner.utils import pick_device, seed_everything
 
 
 def main() -> None:

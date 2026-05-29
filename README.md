@@ -75,6 +75,8 @@ If a file already exists, a suffix is added (`_001`, `_002`, …) — same rule 
 
 ## Repository layout
 
+The **git repo** is named `pruning_experimentation/`. The **Python package** inside it is `prune_runner/` (avoids `pruning_experimentation/pruning_experimentation/` confusion).
+
 | Path | You edit? | Purpose |
 |------|-----------|---------|
 | `configs/` | **Yes** | One YAML file per experiment (main lever) |
@@ -82,7 +84,7 @@ If a file already exists, a suffix is added (`_001`, `_002`, …) — same rule 
 | `data_plugins/` | **Yes** | Train/val `DataLoader`s |
 | `model_plugins/` | **Yes** | Custom models (detection, your architectures) |
 | `metrics/` | **Yes** | Detection mAP / extra eval hooks |
-| `pruning_experimentation/` | Rarely | Core runner (pipeline, prune, eval) |
+| `prune_runner/` | Rarely | Core Python package (pipeline, prune, eval) |
 | `run.py` | No | CLI entrypoint |
 | `list_modules.py` | No | List prunable layer names |
 | `results/` | Auto | Experiment JSON (gitignored) |
@@ -303,9 +305,9 @@ Loads model + optimizer, runs more epochs (respects `early_stopping` in config i
 **Load manually in Python:**
 
 ```python
-from pruning_experimentation.train.checkpoint import load_training_checkpoint
-from pruning_experimentation.train.loop import make_optimizer
-from pruning_experimentation.train.config import TrainConfig
+from prune_runner.train.checkpoint import load_training_checkpoint
+from prune_runner.train.loop import make_optimizer
+from prune_runner.train.config import TrainConfig
 
 optimizer = make_optimizer(model, TrainConfig.from_section(cfg.section("finetune")))
 payload = load_training_checkpoint("checkpoints/post_finetune/my_run.pt", model, optimizer)

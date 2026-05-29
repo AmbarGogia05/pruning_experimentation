@@ -5,19 +5,19 @@ from typing import Any
 
 import torch
 
-from pruning_experimentation.config import ExperimentConfig, load_config
-from pruning_experimentation.eval.run_eval import run_custom_metrics, run_eval
-from pruning_experimentation.model.build import build_model
-from pruning_experimentation.pruning.pruner import structured_prune
-from pruning_experimentation.registry import ensure_project_on_path, load_plugin
-from pruning_experimentation.results.flops import measure_compute
-from pruning_experimentation.results.writer import save_results
-from pruning_experimentation.train.checkpoint import save_stage_checkpoint
-from pruning_experimentation.train.config import TrainConfig
-from pruning_experimentation.train.freeze import set_all_trainable, set_trainable_whitelist
-from pruning_experimentation.train.loop import train_with_config
-from pruning_experimentation.train.step import get_training_step
-from pruning_experimentation.utils import count_params, pick_device, seed_everything
+from prune_runner.config import ExperimentConfig, load_config
+from prune_runner.eval.run_eval import run_custom_metrics, run_eval
+from prune_runner.model.build import build_model
+from prune_runner.pruning.pruner import structured_prune
+from prune_runner.registry import ensure_project_on_path, load_plugin
+from prune_runner.results.flops import measure_compute
+from prune_runner.results.writer import save_results
+from prune_runner.train.checkpoint import save_stage_checkpoint
+from prune_runner.train.config import TrainConfig
+from prune_runner.train.freeze import set_all_trainable, set_trainable_whitelist
+from prune_runner.train.loop import train_with_config
+from prune_runner.train.step import get_training_step
+from prune_runner.utils import count_params, pick_device, seed_everything
 
 
 def _load_dataloaders(cfg: ExperimentConfig):

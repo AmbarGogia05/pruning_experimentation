@@ -5,8 +5,8 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 
-checkpoints/
-results/
+/checkpoints/
+/results/
 
 # User datasets (keep data/README.md)
 data/dataset/*

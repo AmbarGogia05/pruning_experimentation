@@ -5,9 +5,9 @@ from typing import Any
 import torch.nn as nn
 import torch_pruning as tp
 
-from pruning_experimentation.config import ExperimentConfig
-from pruning_experimentation.model.resolve import resolve_modules
-from pruning_experimentation.registry import load_plugin
+from prune_runner.config import ExperimentConfig
+from prune_runner.model.resolve import resolve_modules
+from prune_runner.registry import load_plugin
 
 
 def _parse_root_module_types(names: list[str]) -> list[type]:

@@ -7,8 +7,8 @@ import torch
 import torch.nn as nn
 from torchvision import models
 
-from pruning_experimentation.config import ExperimentConfig
-from pruning_experimentation.registry import load_plugin
+from prune_runner.config import ExperimentConfig
+from prune_runner.registry import load_plugin
 
 
 @dataclass
@@ -80,7 +80,9 @@ def build_model(cfg: ExperimentConfig, device: torch.device) -> BuiltModel:
     result = module.build_model(cfg, device)
     if hasattr(result, "model"):
         built = result
-        example_inputs = getattr(built, "example_inputs", None) or _example_tensor(cfg, device)
+        example_inputs = getattr(built, "example_inputs", None)
+        if example_inputs is None:
+            example_inputs = _example_tensor(cfg, device)
         return BuiltModel(
             model=built.model,
             example_inputs=example_inputs,

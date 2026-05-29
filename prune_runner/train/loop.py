@@ -9,7 +9,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from pruning_experimentation.train.config import TrainConfig
+from prune_runner.train.config import TrainConfig
 
 
 def make_optimizer(model: nn.Module, train_cfg: TrainConfig) -> torch.optim.Optimizer:
