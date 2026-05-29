@@ -37,7 +37,10 @@ python run.py --config configs/examples/resnet18_cls.yaml --dry-run
 
 # Print module paths you can put in ignored_modules / ratio_by_module
 python list_modules.py --config configs/examples/resnet18_cls.yaml
-python list_modules.py --config configs/examples/resnet18_cls.yaml --types Conv2d
+
+# Resume training from a checkpoint (model + optimizer)
+python resume_train.py --config configs/examples/resnet18_cls.yaml \
+  --checkpoint checkpoints/post_finetune/resnet18_cls.pt --epochs 10
 ```
 
 ---
@@ -154,7 +157,45 @@ Copy an example from `configs/examples/` and edit. The **results filename** is d
 | `epochs` | `5` | Training epochs on **train** loader |
 | `lr` | `0.001` | Learning rate |
 | `optimizer` | `adamw`, `sgd` | Optimizer |
+| `weight_decay` | `0.0001` | L2 regularization (AdamW / SGD) |
+| `grad_clip` | `1.0` or `null` | Max grad norm; `null` disables clipping |
+| `validate_each_epoch` | `false` | Log val metrics every epoch (even without early stopping) |
+| `early_stopping` | see below | Stop training when monitored metric stops improving |
+| `lr_scheduler` | see below | Optional LR schedule during this stage |
 | `trainable_modules` | `[fc]` | **Whitelist:** only these module paths get `requires_grad=True`; everything else frozen |
+
+**`early_stopping` (under `pre_adapt` or `finetune`):**
+
+| Key | Example | What it does |
+|-----|---------|----------------|
+| `enabled` | `true` | Run validation each epoch and maybe stop early |
+| `patience` | `5` | Epochs without improvement before stop |
+| `monitor` | `val_top1` | Metric to watch (`val_top1`, `top1`, `train_loss`, or any key from detection metrics e.g. `mAP`) |
+| `mode` | `max` | `max` for accuracy/mAP, `min` for loss |
+| `min_delta` | `0.1` | Minimum change to count as improvement |
+
+**`lr_scheduler` (under `pre_adapt` or `finetune`):**
+
+| Key | Example | What it does |
+|-----|---------|----------------|
+| `enabled` | `true` | Enable scheduler |
+| `name` | `cosine` | Currently only `cosine` (CosineAnnealingLR over `epochs`) |
+| `min_lr` | `1e-6` | Floor LR for cosine schedule |
+
+**Example — finetune with early stopping:**
+
+```yaml
+finetune:
+  epochs: 50
+  lr: 0.001
+  optimizer: adamw
+  early_stopping:
+    enabled: true
+    patience: 5
+    monitor: val_top1
+    mode: max
+    min_delta: 0.1
+```
 
 **Common patterns:**
 
@@ -203,13 +244,9 @@ Use `list_modules.py` to find valid path strings (e.g. `layer4`, `layer3.0.conv1
 
 ### `finetune:` — recovery after pruning
 
-| Key | Example | What it does |
-|-----|---------|----------------|
-| `epochs` | `5` | Epochs on **train** loader after prune |
-| `lr` | `0.001` | Learning rate |
-| `optimizer` | `adamw`, `sgd` | Optimizer |
+Same training keys as `pre_adapt` (`epochs`, `lr`, `optimizer`, `weight_decay`, `grad_clip`, `early_stopping`, `lr_scheduler`, `validate_each_epoch`), except there is no `trainable_modules` — **all parameters are trainable** during post-prune finetune.
 
-All parameters are trainable during this stage (full fine-tune). For partial finetune, that would require a code change today — pre-adapt is where partial freezing is supported.
+See the **`pre_adapt`** section above for `early_stopping` and `lr_scheduler` details.
 
 ---
 
@@ -230,6 +267,50 @@ All parameters are trainable during this stage (full fine-tune). For partial fin
 | Key | Example | What it does |
 |-----|---------|----------------|
 | `save_checkpoints` | `true` | Write `.pt` files under `checkpoints/<stage>/` |
+
+---
+
+## Checkpoints and resuming training
+
+Each checkpoint (`.pt`) contains:
+
+| Field | Description |
+|-------|-------------|
+| `model` | `state_dict` |
+| `optimizer` | `state_dict` (when saved after a training stage) |
+| `epoch` | Last / best epoch index |
+| `stage` | e.g. `post_adapt`, `post_finetune` |
+| `train_stats` | Loss history, early-stopping info |
+
+| Stage | Optimizer saved? | Notes |
+|-------|------------------|-------|
+| `post_adapt` | Yes | Resume pre-adapt or use weights for later stages |
+| `post_prune` | **No** | Structural prune changes parameter shapes — start a **new** optimizer for finetune |
+| `post_finetune` | Yes | Best point to resume / extend training |
+
+**Resume / extend training:**
+
+```bash
+python resume_train.py \
+  --config configs/examples/resnet18_cls.yaml \
+  --checkpoint checkpoints/post_finetune/resnet18_cls.pt \
+  --epochs 10 \
+  --section finetune
+```
+
+Loads model + optimizer, runs more epochs (respects `early_stopping` in config if enabled), saves under `checkpoints/resumed_finetune/`.
+
+**Load manually in Python:**
+
+```python
+from pruning_experimentation.train.checkpoint import load_training_checkpoint
+from pruning_experimentation.train.loop import make_optimizer
+from pruning_experimentation.train.config import TrainConfig
+
+optimizer = make_optimizer(model, TrainConfig.from_section(cfg.section("finetune")))
+payload = load_training_checkpoint("checkpoints/post_finetune/my_run.pt", model, optimizer)
+start_epoch = payload["epoch"]
+```
 
 ---
 
@@ -271,6 +352,9 @@ Written to `results/<config_stem>.json` (unique suffix if collision).
 | Fit new head before metrics | YAML `pre_adapt` + `trainable_modules` |
 | Skip pre-adapt (already trained) | `pre_adapt.enabled: false` |
 | More/fewer recovery epochs | YAML `finetune.epochs` |
+| Early stopping on val accuracy | YAML `finetune.early_stopping` |
+| Cosine LR during finetune | YAML `finetune.lr_scheduler` |
+| Resume after stopping early | `python resume_train.py --checkpoint ...` |
 | Another torchvision model | YAML `model.builder` + `model.weights` |
 | Different input resolution | YAML `model.example_input.shape` + `data.image_size` |
 | Reproducibility | YAML `run.seed` |

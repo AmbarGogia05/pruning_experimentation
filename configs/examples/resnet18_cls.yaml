@@ -41,9 +41,22 @@ pruning:
   round_to: 8
 
 finetune:
-  epochs: 5
+  epochs: 50
   lr: 0.001
   optimizer: adamw
+  weight_decay: 0.0001
+  grad_clip: null
+  validate_each_epoch: false
+  early_stopping:
+    enabled: true
+    patience: 5
+    monitor: val_top1
+    mode: max
+    min_delta: 0.1
+  lr_scheduler:
+    enabled: false
+    name: cosine
+    min_lr: 1.0e-6
 
 eval:
   metrics: []
