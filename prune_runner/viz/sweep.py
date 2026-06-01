@@ -14,11 +14,12 @@ from prune_runner.viz.metrics import (
     STAGE_LABELS,
     RunRecord,
     class_order_by_mean_drop,
+    collect_sweep_runs,
     drop_for_classes,
     finetune_top1_history,
     group_by_importance,
-    load_runs,
     per_class_dict,
+    stored_per_class_drop,
     short_importance,
     stage_top1,
     summarize_class_drops,
@@ -35,15 +36,14 @@ def _save_fig(fig: plt.Figure, path: Path, dpi: int) -> Path:
     return path
 
 
-def plot_sweep_study(
-    paths: list[str | Path],
+def plot_sweep_runs(
+    runs: list[RunRecord],
     *,
     out_dir: str | Path,
     study_name: str = "sweep",
     reference_importance: str | None = None,
     dpi: int = 120,
 ) -> list[Path]:
-    runs = load_runs(paths)
     if not runs:
         return []
 
@@ -160,11 +160,15 @@ def plot_sweep_study(
                 if not match:
                     row.append(MISSING)
                     continue
-                ev = match[0].eval_block
-                before = per_class_dict(ev, "before_prune")
-                after = per_class_dict(ev, "after_prune_pre_finetune")
-                drops = drop_for_classes(before, after, [c])
-                row.append(drops[0])
+                run = match[0]
+                if run.data.get("per_class_drop"):
+                    row.append(stored_per_class_drop(run, "after_prune_vs_initial", c))
+                else:
+                    ev = run.eval_block
+                    before = per_class_dict(ev, "before_prune")
+                    after = per_class_dict(ev, "after_prune_pre_finetune")
+                    drops = drop_for_classes(before, after, [c])
+                    row.append(drops[0])
             matrix.append(row)
         label = short_importance(imp)
         path = plot_matrix_heatmap(
@@ -218,11 +222,15 @@ def plot_sweep_study(
                 if not match:
                     row.append(MISSING)
                     continue
-                ev = match[0].eval_block
-                before = per_class_dict(ev, "before_prune")
-                after = per_class_dict(ev, "after_finetune")
-                drops = drop_for_classes(before, after, [c])
-                row.append(drops[0])
+                run = match[0]
+                if run.data.get("per_class_drop"):
+                    row.append(stored_per_class_drop(run, "after_finetune_vs_initial", c))
+                else:
+                    ev = run.eval_block
+                    before = per_class_dict(ev, "before_prune")
+                    after = per_class_dict(ev, "after_finetune")
+                    drops = drop_for_classes(before, after, [c])
+                    row.append(drops[0])
             matrix.append(row)
         label = short_importance(imp)
         path = plot_matrix_heatmap(
@@ -382,3 +390,24 @@ def plot_sweep_study(
     saved.append(csv_path)
 
     return saved
+
+
+def plot_sweep_study(
+    paths: list[str | Path],
+    *,
+    out_dir: str | Path,
+    study_name: str = "sweep",
+    reference_importance: str | None = None,
+    dpi: int = 120,
+) -> list[Path]:
+    """
+    Multi-file sweep and/or multi-round JSON files (via ``collect_sweep_runs``).
+    """
+    runs = collect_sweep_runs(paths)
+    return plot_sweep_runs(
+        runs,
+        out_dir=out_dir,
+        study_name=study_name,
+        reference_importance=reference_importance,
+        dpi=dpi,
+    )

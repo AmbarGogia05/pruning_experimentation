@@ -6,6 +6,7 @@ from typing import Any
 import torch
 
 from prune_runner.config import ExperimentConfig, load_config
+from prune_runner.eval.helpers import eval_top1, per_class_drop, top1_drop_value
 from prune_runner.eval.run_eval import run_custom_metrics, run_eval
 from prune_runner.model.build import build_model
 from prune_runner.pruning.pruner import structured_prune
@@ -31,6 +32,62 @@ def _load_dataloaders(cfg: ExperimentConfig):
     if not hasattr(module, "get_dataloaders"):
         raise AttributeError(f"Data plugin {plugin} must define get_dataloaders(cfg)")
     return module.get_dataloaders(cfg)
+
+
+def _round_metrics(
+    eval_initial: dict[str, Any],
+    eval_at_round_start: dict[str, Any],
+    eval_after_prune: dict[str, Any],
+    eval_after_finetune: dict[str, Any] | None,
+) -> dict[str, Any]:
+    top1: dict[str, Any] = {
+        "at_round_start": eval_top1(eval_at_round_start),
+        "after_prune": eval_top1(eval_after_prune),
+    }
+    top1_drop: dict[str, Any] = {
+        "after_prune_vs_initial": top1_drop_value(eval_initial, eval_after_prune),
+        "after_prune_vs_round_start": top1_drop_value(eval_at_round_start, eval_after_prune),
+    }
+    per_class_accuracy: dict[str, Any] = {
+        "at_round_start": dict((eval_at_round_start.get("per_class") or {})),
+        "after_prune": dict((eval_after_prune.get("per_class") or {})),
+    }
+    if eval_after_finetune:
+        top1["after_finetune"] = eval_top1(eval_after_finetune)
+        top1_drop["after_finetune_vs_initial"] = top1_drop_value(eval_initial, eval_after_finetune)
+        top1_drop["after_finetune_vs_round_start"] = top1_drop_value(
+            eval_at_round_start, eval_after_finetune
+        )
+        per_class_accuracy["after_finetune"] = dict((eval_after_finetune.get("per_class") or {}))
+    else:
+        top1["after_finetune"] = None
+        top1_drop["after_finetune_vs_initial"] = None
+        top1_drop["after_finetune_vs_round_start"] = None
+        per_class_accuracy["after_finetune"] = None
+    return {
+        "top1": top1,
+        "top1_drop": top1_drop,
+        "per_class_accuracy": per_class_accuracy,
+    }
+
+
+def _snapshot_model_stats(
+    model: torch.nn.Module,
+    example_inputs,
+    *,
+    params_before: int,
+) -> dict[str, Any]:
+    params = count_params(model)
+    compute = measure_compute(model, example_inputs)
+    removed = 1.0 - (params / params_before) if params_before > 0 else None
+    return {
+        "params": params,
+        "param_fraction_removed_vs_initial": removed,
+        "param_fraction_remaining_vs_initial": (params / params_before) if params_before > 0 else None,
+        "flops": compute["flops"],
+        "flops_fraction_vs_initial": None,  # filled by caller if initial flops known
+        "compute": compute,
+    }
 
 
 def _make_eval_fn(model, val_loader, device, cfg, num_classes):
@@ -181,9 +238,13 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
 
     # --- Before prune ---
     results["eval"]["before_prune"] = run_eval(model, val_loader, device, cfg, num_classes)
-    results["compute"] = {"before_prune": measure_compute(model, example_inputs)}
-    results["model"] = {"params_before": count_params(model)}
+    params_before = count_params(model)
+    compute_before = measure_compute(model, example_inputs)
+    results["compute"] = {"before_prune": compute_before}
+    results["model"] = {"params_before": params_before}
+    initial_flops = float(compute_before["flops"])
 
+    eval_initial = results["eval"]["before_prune"]
     prev_cumulative = 0.0
     for round_idx in range(total_rounds):
         round_ratio = round_prune_ratio(total_ratio, total_rounds, round_idx, prev_cumulative)
@@ -193,15 +254,42 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             f"cumulative target {cumulative:.3f}, tp ratio {round_ratio:.4f}"
         )
 
+        if round_idx == 0:
+            eval_at_round_start = eval_initial
+        else:
+            eval_at_round_start = run_eval(model, val_loader, device, cfg, num_classes)
+
         structured_prune(model, example_inputs, cfg, pruning_ratio=round_ratio)
         prev_cumulative = cumulative
+
+        eval_after_prune = run_eval(model, val_loader, device, cfg, num_classes)
+        snap_prune = _snapshot_model_stats(model, example_inputs, params_before=params_before)
+        snap_prune["flops_fraction_vs_initial"] = (
+            float(snap_prune["flops"]) / initial_flops if initial_flops > 0 else None
+        )
 
         round_rec: dict[str, Any] = {
             "round": round_idx,
             "round_pruning_ratio": round_ratio,
             "cumulative_pruning_ratio": cumulative,
-            "eval_after_prune": run_eval(model, val_loader, device, cfg, num_classes),
+            "eval": {
+                "task": cfg.task,
+                "at_round_start": eval_at_round_start,
+                "after_prune_pre_finetune": eval_after_prune,
+            },
+            "per_class_drop": {
+                "after_prune_vs_initial": per_class_drop(eval_initial, eval_after_prune),
+                "after_prune_vs_round_start": per_class_drop(eval_at_round_start, eval_after_prune),
+            },
+            "model": {"after_prune": snap_prune},
+            # Flat aliases (same objects as eval.* when applicable)
+            "eval_after_prune": eval_after_prune,
+            "model_after_prune": snap_prune,
+            "params_after_prune": snap_prune["params"],
+            "compute_after_prune": snap_prune["compute"],
         }
+        if round_idx == 0:
+            round_rec["eval"]["before_prune"] = eval_initial
 
         if save_ckpt:
             ck = save_stage_checkpoint(
@@ -234,11 +322,36 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
                 checkpoint_stage=f"post_finetune_r{round_idx}",
                 optimizer=None,
             )
+            eval_after_finetune = run_eval(model, val_loader, device, cfg, num_classes)
+            snap_ft = _snapshot_model_stats(model, example_inputs, params_before=params_before)
+            snap_ft["flops_fraction_vs_initial"] = (
+                float(snap_ft["flops"]) / initial_flops if initial_flops > 0 else None
+            )
             round_rec["finetune"] = ft_stats
-            round_rec["eval_after_finetune"] = run_eval(model, val_loader, device, cfg, num_classes)
+            round_rec["eval"]["after_finetune"] = eval_after_finetune
+            round_rec["per_class_drop"]["after_finetune_vs_initial"] = per_class_drop(
+                eval_initial, eval_after_finetune
+            )
+            round_rec["per_class_drop"]["after_finetune_vs_round_start"] = per_class_drop(
+                eval_at_round_start, eval_after_finetune
+            )
+            round_rec["model"]["after_finetune"] = snap_ft
+            round_rec["eval_after_finetune"] = eval_after_finetune
+            round_rec["model_after_finetune"] = snap_ft
+            round_rec["params_after_finetune"] = snap_ft["params"]
+            round_rec["compute_after_finetune"] = snap_ft["compute"]
             if ck:
                 results["checkpoints"][f"post_finetune_r{round_idx}"] = ck
                 round_rec["checkpoint_post_finetune"] = ck
+        else:
+            round_rec["eval"]["after_finetune"] = None
+
+        round_rec["metrics"] = _round_metrics(
+            eval_initial,
+            eval_at_round_start,
+            eval_after_prune,
+            round_rec["eval"].get("after_finetune"),
+        )
 
         results["rounds"].append(round_rec)
 
@@ -246,12 +359,12 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
     results["compute"]["after_prune"] = measure_compute(model, example_inputs)
 
     last = results["rounds"][-1]
-    results["eval"]["after_prune_pre_finetune"] = last["eval_after_prune"]
-    if finetune_enabled:
-        results["eval"]["after_finetune"] = last["eval_after_finetune"]
+    results["eval"]["after_prune_pre_finetune"] = last["eval"]["after_prune_pre_finetune"]
+    if finetune_enabled and last["eval"].get("after_finetune") is not None:
+        results["eval"]["after_finetune"] = last["eval"]["after_finetune"]
         results["finetune"]["post_prune"] = last.get("finetune")
     else:
-        results["eval"]["after_finetune"] = last["eval_after_prune"]
+        results["eval"]["after_finetune"] = last["eval"]["after_prune_pre_finetune"]
 
     # Legacy single-checkpoint keys (last round)
     if save_ckpt:

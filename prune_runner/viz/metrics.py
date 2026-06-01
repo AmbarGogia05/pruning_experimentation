@@ -82,6 +82,19 @@ def values_for_classes(per_class: dict[str, float], classes: list[str]) -> list[
     return [per_class[c] if c in per_class else MISSING for c in classes]
 
 
+def stored_per_class_drop(
+    run: RunRecord,
+    key: str,
+    class_id: str,
+) -> float:
+    """Use pipeline ``per_class_drop`` when present on a synthetic multi-round record."""
+    block = run.data.get("per_class_drop") or {}
+    values = block.get(key) or {}
+    if class_id in values:
+        return float(values[class_id])
+    return MISSING
+
+
 def drop_for_classes(
     before: dict[str, float],
     after: dict[str, float],
@@ -117,6 +130,70 @@ def load_runs(paths: list[str | Path]) -> list[RunRecord]:
     return sorted(runs, key=lambda r: (r.importance, r.ratio, r.stem))
 
 
+def run_records_from_json(path: str | Path) -> list[RunRecord]:
+    """
+    Expand one results file with ``rounds[]`` into sweep-style RunRecords.
+
+    Each round becomes one point at ``cumulative_pruning_ratio`` with the same
+    global ``before_prune`` and that round's after-prune / after-finetune eval.
+    Returns [] if the file is a single-round legacy JSON (use ``load_run`` instead).
+    """
+    path = Path(path).expanduser().resolve()
+    data = load_results(path)
+    rounds = data.get("rounds") or []
+    if len(rounds) < 2:
+        return []
+
+    pruning = data.get("pruning") or {}
+    importance = str(pruning.get("importance") or "unknown")
+    stem = stem_from_results(data, path)
+    before = (data.get("eval") or {}).get("before_prune") or {}
+
+    records: list[RunRecord] = []
+    for row in rounds:
+        ev_after_prune = row.get("eval", {}).get("after_prune_pre_finetune") or row.get(
+            "eval_after_prune"
+        )
+        ev_after_ft = row.get("eval", {}).get("after_finetune") or row.get("eval_after_finetune")
+        if not ev_after_prune:
+            continue
+        ratio = float(row.get("cumulative_pruning_ratio", 0.0))
+        synthetic: dict[str, Any] = {
+            "eval": {
+                "before_prune": before,
+                "after_prune_pre_finetune": ev_after_prune,
+                "after_finetune": ev_after_ft if ev_after_ft else ev_after_prune,
+            },
+            "pruning": pruning,
+            "metadata": {"stem": f"{stem}_r{row.get('round', len(records))}"},
+            "finetune": {"post_prune": row.get("finetune")},
+            "per_class_drop": row.get("per_class_drop"),
+            "metrics": row.get("metrics"),
+        }
+        records.append(
+            RunRecord(
+                path=path,
+                data=synthetic,
+                stem=str(synthetic["metadata"]["stem"]),
+                importance=importance,
+                ratio=ratio,
+            )
+        )
+    return records
+
+
+def collect_sweep_runs(paths: list[str | Path]) -> list[RunRecord]:
+    """Multi-file sweep and/or multi-round single files → flat list of RunRecords."""
+    runs: list[RunRecord] = []
+    for path in paths:
+        expanded = run_records_from_json(path)
+        if expanded:
+            runs.extend(expanded)
+        else:
+            runs.append(load_run(path))
+    return sorted(runs, key=lambda r: (r.importance, r.ratio, r.stem))
+
+
 def group_by_importance(runs: list[RunRecord]) -> dict[str, list[RunRecord]]:
     groups: dict[str, list[RunRecord]] = {}
     for run in runs:
@@ -142,6 +219,15 @@ def class_order_by_mean_drop(runs: list[RunRecord]) -> list[str]:
     """Classes sorted by mean prune-drop (desc); fragile classes first."""
     accum: dict[str, list[float]] = {}
     for run in runs:
+        if run.data.get("per_class_drop"):
+            classes = union_class_ids(
+                *(run.data["per_class_drop"].get(k) or {} for k in ("after_prune_vs_initial",))
+            )
+            for c in classes:
+                d = stored_per_class_drop(run, "after_prune_vs_initial", c)
+                if not math.isnan(d):
+                    accum.setdefault(c, []).append(d)
+            continue
         ev = run.eval_block
         before = per_class_dict(ev, "before_prune")
         after = per_class_dict(ev, "after_prune_pre_finetune")

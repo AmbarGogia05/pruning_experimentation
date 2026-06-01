@@ -2,7 +2,8 @@
 
 Structured **filter pruning** for PyTorch vision models: remove whole conv output channels (not individual weights), recover with fine-tuning, and log metrics at each stage. Built on [Torch-Pruning](https://github.com/VainF/Torch-Pruning) (DepGraph for coupled layers).
 
-**Design doc:** [docs/MODULAR_RUNNER_PLAN.md](docs/MODULAR_RUNNER_PLAN.md)
+**Design doc:** [docs/MODULAR_RUNNER_PLAN.md](docs/MODULAR_RUNNER_PLAN.md)  
+**Algorithms (pseudocode):** [docs/ALGORITHMS.md](docs/ALGORITHMS.md)
 
 ---
 
@@ -42,10 +43,13 @@ python list_modules.py --config configs/examples/resnet18_cls.yaml
 python resume_train.py --config configs/examples/resnet18_cls.yaml \
   --checkpoint checkpoints/post_finetune/resnet18_cls.pt --epochs 10
 
-# Plot one finished run
+# Plot one finished run (single round)
 python plot_results.py results/resnet18_cls.json
 
-# Sweep: compare importance metrics × prune ratios (2+ JSON files)
+# Multi-round trajectory in one JSON (auto sweep-style plots + trajectory extras)
+python plot_results.py results/my_3round_run.json
+
+# Sweep: compare importance metrics × prune ratios (2+ JSON files, or force with --sweep)
 python plot_results.py results/simpsons/*.json --sweep --study-name simpsons_resnet18
 python plot_results.py results/*.json --sweep --also-single
 ```
@@ -66,9 +70,23 @@ After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py
 | `{stem}_finetune_top1.png` | Val top-1 per epoch during finetune (if logged) |
 | `{stem}_compute.png` | Parameters and FLOPs before vs after prune |
 
-Single-run mode intentionally skips 1-column heatmaps (hard to read). Use **`--sweep`** for class × ratio heatmaps across many runs.
+Single-run mode intentionally skips 1-column heatmaps (hard to read). Use sweep mode for class × ratio heatmaps.
 
 `per_class` in JSON is stored as **percent (0–100)**; older runs with 0–1 fractions are scaled automatically when plotting.
+
+### Multi-round trajectory (one JSON, `pruning.rounds` ≥ 2)
+
+When a single results file contains `rounds[]` (linear cumulative prune targets in one experiment), `plot_results.py` **automatically** emits the same sweep PNGs as separate one-ratio runs, by expanding each round to a virtual point at `cumulative_pruning_ratio`. It also writes trajectory-specific plots under `figures/{stem}/trajectory/`:
+
+| Output | Contents |
+|--------|----------|
+| `trajectory_top1_vs_ratio.png` | Top-1 at round start / after prune / after finetune vs cumulative ratio |
+| `trajectory_top1_drop_vs_initial.png` | Overall top-1 drop vs baseline |
+| `trajectory_top1_drop_vs_round_start.png` | Overall top-1 drop vs start of that round |
+| `trajectory_*_heatmap.png` | Per-class drops (vs initial and vs round start) and after-ft accuracy |
+| `trajectory_summary.csv` | Round table of top-1 and drops |
+
+Each `rounds[i]` entry in JSON stores the same comparisons as a standalone sweep file: `metrics.top1`, `metrics.top1_drop`, `metrics.per_class_accuracy`, and `per_class_drop` (`after_prune_vs_initial`, `after_finetune_vs_initial`, `after_*_vs_round_start`).
 
 ### Sweep → `figures/{study_name}/`
 

@@ -83,6 +83,19 @@ def plot_experiment(
     data = load_results(results_path)
     stem = stem_from_results(data, results_path)
     saved: list[Path] = []
+
+    rounds = data.get("rounds") or []
+    if len(rounds) >= 2:
+        from prune_runner.viz.rounds_plot import plot_trajectory_from_json
+
+        saved.extend(
+            plot_trajectory_from_json(
+                results_path,
+                out_dir=out_dir / "trajectory",
+                dpi=dpi,
+            )
+        )
+
     eval_block = data.get("eval") or {}
 
     # --- 1. Stage top-1 (headline) ---
