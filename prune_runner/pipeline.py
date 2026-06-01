@@ -9,6 +9,7 @@ from prune_runner.config import ExperimentConfig, load_config
 from prune_runner.eval.run_eval import run_custom_metrics, run_eval
 from prune_runner.model.build import build_model
 from prune_runner.pruning.pruner import structured_prune
+from prune_runner.pruning.schedule import cumulative_prune_targets, round_prune_ratio
 from prune_runner.registry import ensure_project_on_path, load_plugin
 from prune_runner.results.flops import measure_compute
 from prune_runner.results.writer import save_results
@@ -55,9 +56,10 @@ def _run_train_stage(
     checkpoints_dir: Path,
     stem: str,
     save_ckpt: bool,
+    checkpoint_stage: str | None = None,
     optimizer: torch.optim.Optimizer | None = None,
     start_epoch: int = 0,
-) -> tuple[dict[str, Any], torch.optim.Optimizer | None]:
+) -> tuple[dict[str, Any], torch.optim.Optimizer | None, str | None]:
     section = cfg.section(section_name)
     train_cfg = TrainConfig.from_section(section)
     eval_fn = None
@@ -80,7 +82,12 @@ def _run_train_stage(
 
     ck_path = None
     if save_ckpt:
-        stage = "post_adapt" if section_name == "pre_adapt" else "post_finetune"
+        if checkpoint_stage is not None:
+            stage = checkpoint_stage
+        elif section_name == "pre_adapt":
+            stage = "post_adapt"
+        else:
+            stage = "post_finetune"
         ck_path = save_stage_checkpoint(
             checkpoints_dir,
             stage,
@@ -124,6 +131,13 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
     num_classes = built.num_classes or data_meta.get("num_classes")
     step_fn = get_training_step(built.training_module)
 
+    pruning_cfg = cfg.section("pruning")
+    total_rounds = int(pruning_cfg.get("rounds", 1))
+    total_ratio = float(pruning_cfg.get("ratio", 0.3))
+    finetune_cfg = cfg.section("finetune")
+    finetune_enabled = bool(finetune_cfg.get("enabled", True))
+    cumulative_targets = cumulative_prune_targets(total_ratio, total_rounds)
+
     results: dict[str, Any] = {
         "metadata": {
             "config_path": str(cfg.path),
@@ -135,6 +149,7 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
         "checkpoints": {},
         "eval": {"task": cfg.task},
         "finetune": {},
+        "rounds": [],
     }
 
     # --- Pre-prune adaptation ---
@@ -169,45 +184,85 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
     results["compute"] = {"before_prune": measure_compute(model, example_inputs)}
     results["model"] = {"params_before": count_params(model)}
 
-    # --- Prune ---
-    structured_prune(model, example_inputs, cfg)
+    prev_cumulative = 0.0
+    for round_idx in range(total_rounds):
+        round_ratio = round_prune_ratio(total_ratio, total_rounds, round_idx, prev_cumulative)
+        cumulative = cumulative_targets[round_idx]
+        print(
+            f"Prune round {round_idx + 1}/{total_rounds}: "
+            f"cumulative target {cumulative:.3f}, tp ratio {round_ratio:.4f}"
+        )
+
+        structured_prune(model, example_inputs, cfg, pruning_ratio=round_ratio)
+        prev_cumulative = cumulative
+
+        round_rec: dict[str, Any] = {
+            "round": round_idx,
+            "round_pruning_ratio": round_ratio,
+            "cumulative_pruning_ratio": cumulative,
+            "eval_after_prune": run_eval(model, val_loader, device, cfg, num_classes),
+        }
+
+        if save_ckpt:
+            ck = save_stage_checkpoint(
+                checkpoints_dir,
+                f"post_prune_r{round_idx}",
+                cfg.stem,
+                model=model,
+                optimizer=None,
+                extra={
+                    "round": round_idx,
+                    "note": "model only; new optimizer required after structural prune",
+                },
+            )
+            results["checkpoints"][f"post_prune_r{round_idx}"] = ck
+            round_rec["checkpoint_post_prune"] = ck
+
+        if finetune_enabled:
+            ft_stats, _, ck = _run_train_stage(
+                model=model,
+                train_loader=train_loader,
+                val_loader=val_loader,
+                device=device,
+                cfg=cfg,
+                num_classes=num_classes,
+                section_name="finetune",
+                step_fn=step_fn,
+                checkpoints_dir=checkpoints_dir,
+                stem=cfg.stem,
+                save_ckpt=save_ckpt,
+                checkpoint_stage=f"post_finetune_r{round_idx}",
+                optimizer=None,
+            )
+            round_rec["finetune"] = ft_stats
+            round_rec["eval_after_finetune"] = run_eval(model, val_loader, device, cfg, num_classes)
+            if ck:
+                results["checkpoints"][f"post_finetune_r{round_idx}"] = ck
+                round_rec["checkpoint_post_finetune"] = ck
+
+        results["rounds"].append(round_rec)
+
     results["model"]["params_after"] = count_params(model)
     results["compute"]["after_prune"] = measure_compute(model, example_inputs)
 
-    # Optimizer state is invalid after structural prune (parameter shapes change).
+    last = results["rounds"][-1]
+    results["eval"]["after_prune_pre_finetune"] = last["eval_after_prune"]
+    if finetune_enabled:
+        results["eval"]["after_finetune"] = last["eval_after_finetune"]
+        results["finetune"]["post_prune"] = last.get("finetune")
+    else:
+        results["eval"]["after_finetune"] = last["eval_after_prune"]
+
+    # Legacy single-checkpoint keys (last round)
     if save_ckpt:
-        ck = save_stage_checkpoint(
-            checkpoints_dir,
-            "post_prune",
-            cfg.stem,
-            model=model,
-            optimizer=None,
-            extra={"note": "model only; optimizer not saved after structural prune"},
-        )
-        results["checkpoints"]["post_prune"] = ck
+        if f"post_prune_r{total_rounds - 1}" in results["checkpoints"]:
+            results["checkpoints"]["post_prune"] = results["checkpoints"][f"post_prune_r{total_rounds - 1}"]
+        if finetune_enabled and f"post_finetune_r{total_rounds - 1}" in results["checkpoints"]:
+            results["checkpoints"]["post_finetune"] = results["checkpoints"][f"post_finetune_r{total_rounds - 1}"]
 
-    results["eval"]["after_prune_pre_finetune"] = run_eval(model, val_loader, device, cfg, num_classes)
-
-    # --- Post-prune finetune ---
-    ft_stats, _, ck = _run_train_stage(
-        model=model,
-        train_loader=train_loader,
-        val_loader=val_loader,
-        device=device,
-        cfg=cfg,
-        num_classes=num_classes,
-        section_name="finetune",
-        step_fn=step_fn,
-        checkpoints_dir=checkpoints_dir,
-        stem=cfg.stem,
-        save_ckpt=save_ckpt,
-    )
-    results["finetune"]["post_prune"] = ft_stats
-    if ck:
-        results["checkpoints"]["post_finetune"] = ck
-
-    results["eval"]["after_finetune"] = run_eval(model, val_loader, device, cfg, num_classes)
-    results["pruning"] = cfg.section("pruning")
+    pruning_record = dict(pruning_cfg)
+    pruning_record["cumulative_targets"] = cumulative_targets
+    results["pruning"] = pruning_record
     results["custom_metrics"] = run_custom_metrics(model, val_loader, device, cfg)
 
     out_path = save_results(results_dir, cfg.stem, results)

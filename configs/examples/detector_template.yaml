@@ -29,10 +29,11 @@ pruning:
     - head
   root_module_types:
     - Conv2d
-  iterative_steps: 1
+  rounds: 1
   round_to: 8
 
 finetune:
+  enabled: true
   epochs: 1
   lr: 0.001
   optimizer: adamw

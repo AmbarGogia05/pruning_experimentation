@@ -48,7 +48,7 @@ Unstructured (fine-grained) pruning is **out of scope**.
 - Model: `builder`, `weights`, `num_classes`, `example_input.shape`
 - Data: `data.plugin`, batch size, plugin kwargs
 - **Pre-prune adaptation:** epochs, lr, `trainable_modules`
-- Pruning: `importance`, kwargs, global `ratio`, `ratio_by_module`, `ignored_modules`, `iterative_steps`, `round_to`
+- Pruning: `importance`, kwargs, global `ratio`, `rounds`, `ratio_by_module`, `ignored_modules`, `round_to`
 - **Post-prune finetune:** epochs, lr, optimizer
 - Eval: **`eval.primary`** (built-in per task) + **`eval.metrics`** (extra plugins)
 - Run: `seed`, `device`
@@ -230,7 +230,7 @@ pruning:
     - fc
     - layer4
   root_module_types: [Conv2d]   # default; only convs are prune roots
-  iterative_steps: 2
+  rounds: 3
   round_to: 8
 ```
 
@@ -258,7 +258,7 @@ Built-ins wrap Torch-Pruning (`GroupMagnitudeImportance`, etc.).
 - **Metadata:** config path, stem, timestamp, device, seed, **`task`**
 - **Model:** builder, weights, params before/after prune
 - **FLOPs:** before prune, after prune (`torch_pruning.utils.count_ops_and_params`)
-- **Pruning:** importance name/kwargs, ratios, ignored list, iterative_steps
+- **Pruning:** importance name/kwargs, ratio (total), rounds, ignored list
 - **`eval`** (task-specific), each stage: `before_prune`, `after_prune_pre_finetune`, `after_finetune`
   - **classification:** `top1`, `per_class`
   - **detection:** plugin outputs (e.g. `mAP`, `mAP_50`, optional `AP_per_class`)

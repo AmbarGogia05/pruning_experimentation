@@ -32,15 +32,16 @@ pruning:
   importance: importance.builtin_l1
   importance_kwargs: {}
   ratio: 0.3
+  rounds: 1
   ratio_by_module: {}
   ignored_modules:
     - fc
   root_module_types:
     - Conv2d
-  iterative_steps: 2
   round_to: 8
 
 finetune:
+  enabled: true
   epochs: 50
   lr: 0.001
   optimizer: adamw

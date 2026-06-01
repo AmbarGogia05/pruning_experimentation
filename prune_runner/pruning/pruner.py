@@ -43,9 +43,12 @@ def structured_prune(
     model: nn.Module,
     example_inputs: torch.Tensor | tuple | dict,
     cfg: ExperimentConfig,
+    *,
+    pruning_ratio: float | None = None,
 ) -> None:
     pruning = cfg.section("pruning")
     importance = load_importance(cfg)
+    ratio = float(pruning_ratio if pruning_ratio is not None else pruning.get("ratio", 0.3))
 
     ignored_paths = pruning.get("ignored_modules") or []
     ignored_layers = resolve_modules(model, list(ignored_paths)) if ignored_paths else []
@@ -56,18 +59,15 @@ def structured_prune(
     root_names = pruning.get("root_module_types") or ["Conv2d"]
     root_module_types = _parse_root_module_types(list(root_names))
 
+    # One TP step per call; outer prune/finetune iteration is pruning.rounds in pipeline.py.
     pruner = tp.pruner.BasePruner(
         model,
         example_inputs=example_inputs,
         importance=importance,
-        pruning_ratio=float(pruning.get("ratio", 0.3)),
+        pruning_ratio=ratio,
         pruning_ratio_dict=pruning_ratio_dict or None,
         ignored_layers=ignored_layers,
-        round_to=int(pruning.get("round_to", 8)),
-        iterative_steps=int(pruning.get("iterative_steps", 1)),
+        round_to=int(pruning.get("round_to")) if pruning.get("round_to") is not None else None,
         root_module_types=root_module_types,
     )
-
-    steps = int(pruning.get("iterative_steps", 1))
-    for _ in range(steps):
-        pruner.step()
+    pruner.step()

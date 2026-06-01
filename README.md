@@ -101,19 +101,19 @@ Every full experiment follows the same order:
 | 2. Pre-adapt | Optional train on **train** set (often head-only) | `pre_adapt.*` |
 | 3. Eval | Validation metrics **before prune** | `task`, `eval.*`, `data.*` |
 | 4. Measure | Params + FLOPs before prune | `model.example_input` |
-| 5. Prune | Structured conv filter removal | `pruning.*`, `importance/` |
-| 6. Eval | Validation metrics **after prune, before recovery finetune** | same as step 3 |
-| 7. Finetune | Train on **train** set to recover accuracy | `finetune.*` |
-| 8. Eval | Validation metrics **after finetune** | same as step 3 |
-| 9. Save | JSON under `results/`, checkpoints under `checkpoints/` | config filename stem |
+| 5–8. Loop | For each `pruning.rounds`: **prune** → eval → **finetune** (if `finetune.enabled`) → eval | `pruning.rounds`, `pruning.ratio` (total), `finetune.enabled` |
+| 9. Save | JSON under `results/` (`rounds[]` + legacy eval keys), checkpoints | config filename stem |
+
+`pruning.ratio` is the **total** fraction of original channels to remove, reached in `rounds` equal linear steps (e.g. `ratio: 0.3`, `rounds: 3` → 10% of original width per round). Each round is one prune pass; use `finetune.enabled` to train between rounds.
 
 **Why pre-adapt exists:** If you change `num_classes` or use a fresh head, evaluating before any training is meaningless. Pre-adapt fits the head (or chosen modules) on your data **before** the first reported metric.
 
 **Checkpoints** (if `output.save_checkpoints: true`):
 
 - `checkpoints/post_adapt/{stem}.pt`
-- `checkpoints/post_prune/{stem}.pt`
-- `checkpoints/post_finetune/{stem}.pt`
+- `checkpoints/post_prune_r{k}/{stem}.pt` (model only; new optimizer after each prune)
+- `checkpoints/post_finetune_r{k}/{stem}.pt` (model + optimizer for resume **within** that finetune block)
+- Legacy aliases `post_prune/` and `post_finetune/` point at the **last** round
 
 If a file already exists, a suffix is added (`_001`, `_002`, …) — same rule for `results/{stem}.json`.
 
@@ -266,8 +266,8 @@ Use `list_modules.py` to find valid path strings (e.g. `layer4`, `layer3.0.conv1
 | `ratio_by_module` | `{layer2: 0.2, layer4: 0.5}` | Per-module overrides (keys are **path strings**) |
 | `ignored_modules` | `[fc, layer1]` | Module paths **never** pruned |
 | `root_module_types` | `[Conv2d]` | Only these layer types are prune roots (default: conv filters only) |
-| `iterative_steps` | `2` | Number of prune steps (e.g. 2×15% instead of one 30% cut) |
-| `round_to` | `8` | Round channel counts to multiple of 8 (better for GPU kernels) |
+| `rounds` | `1` | Prune→finetune cycles; `ratio` is **total** target removed (linear slices of original width) |
+| `round_to` | `8` | Snap **remaining** channels to a multiple of 8 (can shift actual sparsity vs `ratio`); omit or `null` to disable |
 
 **Built-in importance plugins:**
 
@@ -294,7 +294,11 @@ Use `list_modules.py` to find valid path strings (e.g. `layer4`, `layer3.0.conv1
 
 ### `finetune:` — recovery after pruning
 
-Same training keys as `pre_adapt` (`epochs`, `lr`, `optimizer`, `weight_decay`, `grad_clip`, `early_stopping`, `lr_scheduler`, `validate_each_epoch`), except there is no `trainable_modules` — **all parameters are trainable** during post-prune finetune.
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `enabled` | `true` | If `true`, run `finetune` after **each** prune round (same hyperparams every round) |
+
+Same training keys as `pre_adapt` (`epochs`, `lr`, `optimizer`, …), except there is no `trainable_modules` — **all parameters are trainable**. A **new optimizer** is created after every prune (shapes change); checkpoints from a previous round’s `post_finetune` are for resume only **before** the next prune.
 
 See the **`pre_adapt`** section above for `early_stopping` and `lr_scheduler` details.
 
@@ -394,7 +398,7 @@ Written to `results/<config_stem>.json` (unique suffix if collision).
 | New importance method | New file in `importance/`, reference in YAML |
 | Don’t prune the head / certain blocks | YAML `pruning.ignored_modules` (use `list_modules.py`) |
 | Different prune rate per stage | YAML `pruning.ratio_by_module` |
-| One-shot vs gradual prune | YAML `pruning.iterative_steps` (`1` = one-shot) |
+| Gradual prune + recovery | YAML `pruning.rounds` + `finetune.enabled` |
 | New dataset | New `data_plugins/*.py`, set `data.plugin` |
 | My own model / detector | New `model_plugins/*.py`, set `model.builder` |
 | Detection mAP | Implement `metrics/*.py`, list under `eval.metrics` |
