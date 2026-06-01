@@ -37,7 +37,7 @@ def main() -> None:
     parser.add_argument(
         "--per-class",
         action="store_true",
-        help="Also plot per-class accuracy after finetune (classification)",
+        help="Also plot per-class accuracy after finetune only (before-prune vs after-finetune comparison is always emitted when present)",
     )
     parser.add_argument("--dpi", type=int, default=120)
     args = parser.parse_args()

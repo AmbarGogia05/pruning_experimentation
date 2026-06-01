@@ -59,7 +59,8 @@ After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py
 | `{stem}_stages.png` | `top1` (or `mAP`) at before prune / after prune / after finetune |
 | `{stem}_training.png` | Train loss and validation metric per epoch (`finetune.*.history`) |
 | `{stem}_compute.png` | Parameters and FLOPs before vs after prune |
-| `{stem}_per_class.png` | Per-class accuracy after finetune (`--per-class` only) |
+| `{stem}_per_class_before_after.png` | Grouped per-class bars: before prune vs after finetune, plus Δ panel |
+| `{stem}_per_class.png` | Per-class accuracy after finetune only (`--per-class`) |
 
 Figures are written to `figures/{stem}/` by default (gitignored). Use `--compare` to overlay multiple runs on one bar chart.
 

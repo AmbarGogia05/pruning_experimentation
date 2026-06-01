@@ -35,6 +35,61 @@ def _stage_metrics(eval_block: dict[str, Any]) -> dict[str, float | None]:
     return out
 
 
+def _per_class_sorted(per_class: dict[str, Any]) -> tuple[list[str], list[float]]:
+    classes = sorted(per_class.keys(), key=lambda x: int(x) if str(x).isdigit() else str(x))
+    return classes, [float(per_class[c]) for c in classes]
+
+
+def _plot_per_class_before_after(
+    eval_block: dict[str, Any],
+    *,
+    stem: str,
+    out_dir: Path,
+    dpi: int,
+) -> Path | None:
+    before = (eval_block.get("before_prune") or {}).get("per_class") or {}
+    after = (eval_block.get("after_finetune") or {}).get("per_class") or {}
+    if not before or not after:
+        return None
+
+    classes = sorted(set(before) | set(after), key=lambda x: int(x) if str(x).isdigit() else str(x))
+    before_vals = [float(before.get(c, 0.0)) for c in classes]
+    after_vals = [float(after.get(c, 0.0)) for c in classes]
+    delta = [a - b for b, a in zip(before_vals, after_vals)]
+
+    n = len(classes)
+    fig_w = max(10, n * 0.22)
+    fig, axes = plt.subplots(2, 1, figsize=(fig_w, 7), gridspec_kw={"height_ratios": [2, 1]})
+
+    x = range(n)
+    width = 0.38
+    ax0 = axes[0]
+    ax0.bar([i - width / 2 for i in x], before_vals, width=width, label="Before prune", color="#4c72b0")
+    ax0.bar([i + width / 2 for i in x], after_vals, width=width, label="After finetune", color="#55a868")
+    ax0.set_xticks(list(x))
+    ax0.set_xticklabels(classes, rotation=90, fontsize=7)
+    ax0.set_ylabel("accuracy (%)")
+    ax0.set_title(f"{stem} — per-class: before prune vs after finetune")
+    ax0.legend(fontsize=8, loc="upper right")
+    ax0.grid(axis="y", alpha=0.3)
+
+    ax1 = axes[1]
+    colors = ["#55a868" if d >= 0 else "#c44e52" for d in delta]
+    ax1.bar(list(x), delta, color=colors)
+    ax1.axhline(0, color="black", linewidth=0.6)
+    ax1.set_xticks(list(x))
+    ax1.set_xticklabels(classes, rotation=90, fontsize=7)
+    ax1.set_ylabel("Δ accuracy (pp)")
+    ax1.set_title("After finetune minus before prune")
+    ax1.grid(axis="y", alpha=0.3)
+
+    fig.tight_layout()
+    path = out_dir / f"{stem}_per_class_before_after.png"
+    fig.savefig(path, dpi=dpi)
+    plt.close(fig)
+    return path
+
+
 def _history_series(finetune_block: dict[str, Any], section: str) -> tuple[list[int], list[float], list[float | None]]:
     history = (finetune_block.get(section) or {}).get("history") or []
     epochs: list[int] = []
@@ -146,18 +201,22 @@ def plot_experiment(
         plt.close(fig)
         saved.append(path)
 
-    # --- 4. Per-class (optional) ---
+    # --- 4. Per-class before prune vs after finetune (always when both stages logged) ---
+    before_after = _plot_per_class_before_after(eval_block, stem=stem, out_dir=out_dir, dpi=dpi)
+    if before_after:
+        saved.append(before_after)
+
+    # --- 5. Per-class after finetune only (optional) ---
     if show_per_class:
         after = eval_block.get("after_finetune") or {}
         per_class = after.get("per_class") or {}
         if per_class:
-            classes = sorted(per_class.keys(), key=lambda x: int(x) if str(x).isdigit() else x)
-            accs = [float(per_class[c]) for c in classes]
+            classes, accs = _per_class_sorted(per_class)
             fig, ax = plt.subplots(figsize=(max(8, len(classes) * 0.15), 4))
             ax.bar(range(len(classes)), accs, color="#55a868")
             ax.set_xticks(range(len(classes)))
             ax.set_xticklabels(classes, rotation=90, fontsize=7)
-            ax.set_ylabel("accuracy")
+            ax.set_ylabel("accuracy (%)")
             ax.set_title(f"{stem} — per-class (after finetune)")
             ax.grid(axis="y", alpha=0.3)
             fig.tight_layout()
