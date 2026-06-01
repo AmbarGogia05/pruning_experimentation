@@ -42,27 +42,54 @@ python list_modules.py --config configs/examples/resnet18_cls.yaml
 python resume_train.py --config configs/examples/resnet18_cls.yaml \
   --checkpoint checkpoints/post_finetune/resnet18_cls.pt --epochs 10
 
-# Plot metrics from a finished run (writes PNGs under figures/)
+# Plot one finished run
 python plot_results.py results/resnet18_cls.json
-python plot_results.py results/run_a.json results/run_b.json --compare
-python plot_results.py results/resnet_prune_1.json --per-class
+
+# Sweep: compare importance metrics × prune ratios (2+ JSON files)
+python plot_results.py results/simpsons/*.json --sweep --study-name simpsons_resnet18
+python plot_results.py results/*.json --sweep --also-single
 ```
 
 ---
 
 ## Visualize results
 
-After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py` to generate figures (requires `matplotlib`):
+After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py` (requires `matplotlib`).
+
+### Single run → `figures/{stem}/`
 
 | Output | Contents |
 |--------|----------|
-| `{stem}_stages.png` | `top1` (or `mAP`) at before prune / after prune / after finetune |
-| `{stem}_training.png` | Train loss and validation metric per epoch (`finetune.*.history`) |
+| `{stem}_stages.png` | Top-1 at before prune / after prune / after finetune |
+| `{stem}_prune_drop_heatmap.png` | Per-class drop right after prune (before − after_prune) |
+| `{stem}_post_ft_drop_heatmap.png` | Per-class drop after finetune (before − after_finetune) |
+| `{stem}_net_delta_heatmap.png` | Signed net change (after finetune − before); same info as post_ft_drop |
+| `{stem}_after_ft_acc_heatmap.png` | Absolute per-class accuracy after finetune |
+| `{stem}_top1_drop.png` | Top-1 drop vs before prune |
+| `{stem}_top1_vs_epoch.png` | Val top-1 during post-prune finetune |
+| `{stem}_training.png` | Train loss + val top-1 (pre-adapt and finetune panels) |
 | `{stem}_compute.png` | Parameters and FLOPs before vs after prune |
-| `{stem}_per_class_before_after.png` | Grouped per-class bars: before prune vs after finetune, plus Δ panel |
-| `{stem}_per_class.png` | Per-class accuracy after finetune only (`--per-class`) |
 
-Figures are written to `figures/{stem}/` by default (gitignored). Use `--compare` to overlay multiple runs on one bar chart.
+Missing per-class keys (no val images for that class) show as **gray** in heatmaps, not as zero.
+
+### Sweep → `figures/{study_name}/`
+
+Pass every result JSON for the study (grouped by `pruning.importance` and `pruning.ratio` inside each file):
+
+| Output | Contents |
+|--------|----------|
+| `sweep_top1_vs_ratio.png` | Top-1 vs ratio, all importances, three pipeline stages |
+| `sweep_top1_prune_drop_vs_ratio.png` | Top-1 lost immediately after prune |
+| `sweep_class_drop_summary_vs_ratio.png` | Mean and worst-class prune drop vs ratio |
+| `sweep_prune_drop_heatmap_{metric}.png` | Class × ratio drop right after prune |
+| `sweep_post_ft_drop_heatmap_{metric}.png` | Class × ratio drop after finetune (vs before prune) |
+| `sweep_after_ft_acc_heatmap_{metric}.png` | Absolute per-class acc after finetune |
+| `sweep_net_delta_heatmap_{metric}.png` | Net per-class change after finetune |
+| `sweep_prune_drop_diff_{metric}_vs_{ref}.png` | Extra prune drop vs a reference importance |
+| `sweep_top1_vs_epoch.png` | Finetune val top-1 curves for every run |
+| `sweep_summary.csv` | Table of top-1 and drop summaries |
+
+Use `--reference-importance importance.builtin_l1` to pick the baseline for diff heatmaps.
 
 ---
 

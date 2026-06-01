@@ -1,93 +1,30 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 
+from prune_runner.viz.heatmaps import plot_matrix_heatmap
 from prune_runner.viz.load import load_results, stem_from_results
-
-STAGES = ("before_prune", "after_prune_pre_finetune", "after_finetune")
-STAGE_LABELS = {
-    "before_prune": "Before prune",
-    "after_prune_pre_finetune": "After prune",
-    "after_finetune": "After finetune",
-}
-
-PRIMARY_METRIC_KEYS = ("top1", "mAP", "mAP_50", "mAP50")
-
-
-def _primary_metric(stage_metrics: dict[str, Any]) -> tuple[str, float] | None:
-    if not stage_metrics:
-        return None
-    for key in PRIMARY_METRIC_KEYS:
-        if key in stage_metrics and isinstance(stage_metrics[key], (int, float)):
-            return key, float(stage_metrics[key])
-    return None
-
+from prune_runner.viz.metrics import (
+    STAGES,
+    STAGE_LABELS,
+    drop_for_classes,
+    finetune_top1_history,
+    per_class_dict,
+    primary_metric,
+    stage_top1,
+    union_class_ids,
+)
 
 def _stage_metrics(eval_block: dict[str, Any]) -> dict[str, float | None]:
     out: dict[str, float | None] = {}
     for stage in STAGES:
-        block = eval_block.get(stage) or {}
-        found = _primary_metric(block)
-        out[stage] = found[1] if found else None
+        val = stage_top1(eval_block, stage)
+        out[stage] = None if math.isnan(val) else val
     return out
-
-
-def _per_class_sorted(per_class: dict[str, Any]) -> tuple[list[str], list[float]]:
-    classes = sorted(per_class.keys(), key=lambda x: int(x) if str(x).isdigit() else str(x))
-    return classes, [float(per_class[c]) for c in classes]
-
-
-def _plot_per_class_before_after(
-    eval_block: dict[str, Any],
-    *,
-    stem: str,
-    out_dir: Path,
-    dpi: int,
-) -> Path | None:
-    before = (eval_block.get("before_prune") or {}).get("per_class") or {}
-    after = (eval_block.get("after_finetune") or {}).get("per_class") or {}
-    if not before or not after:
-        return None
-
-    classes = sorted(set(before) | set(after), key=lambda x: int(x) if str(x).isdigit() else str(x))
-    before_vals = [float(before.get(c, 0.0)) for c in classes]
-    after_vals = [float(after.get(c, 0.0)) for c in classes]
-    delta = [a - b for b, a in zip(before_vals, after_vals)]
-
-    n = len(classes)
-    fig_w = max(10, n * 0.22)
-    fig, axes = plt.subplots(2, 1, figsize=(fig_w, 7), gridspec_kw={"height_ratios": [2, 1]})
-
-    x = range(n)
-    width = 0.38
-    ax0 = axes[0]
-    ax0.bar([i - width / 2 for i in x], before_vals, width=width, label="Before prune", color="#4c72b0")
-    ax0.bar([i + width / 2 for i in x], after_vals, width=width, label="After finetune", color="#55a868")
-    ax0.set_xticks(list(x))
-    ax0.set_xticklabels(classes, rotation=90, fontsize=7)
-    ax0.set_ylabel("accuracy (%)")
-    ax0.set_title(f"{stem} — per-class: before prune vs after finetune")
-    ax0.legend(fontsize=8, loc="upper right")
-    ax0.grid(axis="y", alpha=0.3)
-
-    ax1 = axes[1]
-    colors = ["#55a868" if d >= 0 else "#c44e52" for d in delta]
-    ax1.bar(list(x), delta, color=colors)
-    ax1.axhline(0, color="black", linewidth=0.6)
-    ax1.set_xticks(list(x))
-    ax1.set_xticklabels(classes, rotation=90, fontsize=7)
-    ax1.set_ylabel("Δ accuracy (pp)")
-    ax1.set_title("After finetune minus before prune")
-    ax1.grid(axis="y", alpha=0.3)
-
-    fig.tight_layout()
-    path = out_dir / f"{stem}_per_class_before_after.png"
-    fig.savefig(path, dpi=dpi)
-    plt.close(fig)
-    return path
 
 
 def _history_series(finetune_block: dict[str, Any], section: str) -> tuple[list[int], list[float], list[float | None]]:
@@ -99,16 +36,95 @@ def _history_series(finetune_block: dict[str, Any], section: str) -> tuple[list[
         epochs.append(int(row.get("epoch", len(epochs) + 1)))
         train_loss.append(float(row.get("train_loss", 0.0)))
         val_block = row.get("val") or {}
-        found = _primary_metric(val_block)
+        found = primary_metric(val_block)
         val_primary.append(found[1] if found else None)
     return epochs, train_loss, val_primary
+
+
+def _plot_single_run_heatmaps(
+    eval_block: dict[str, Any],
+    *,
+    stem: str,
+    out_dir: Path,
+    dpi: int,
+) -> list[Path]:
+    saved: list[Path] = []
+    before = per_class_dict(eval_block, "before_prune")
+    after_prune = per_class_dict(eval_block, "after_prune_pre_finetune")
+    after_ft = per_class_dict(eval_block, "after_finetune")
+    if not before:
+        return saved
+
+    classes = union_class_ids(before, after_prune, after_ft)
+
+    if after_prune:
+        drops = drop_for_classes(before, after_prune, classes)
+        path = plot_matrix_heatmap(
+            [[d] for d in drops],
+            row_labels=classes,
+            col_labels=["prune drop"],
+            title=f"{stem} — per-class prune drop",
+            cbar_label="drop (pp)",
+            out_path=out_dir / f"{stem}_prune_drop_heatmap.png",
+            dpi=dpi,
+            cmap="Reds",
+        )
+        saved.append(path)
+
+    if after_ft:
+        post_ft_drop = drop_for_classes(before, after_ft, classes)
+        path = plot_matrix_heatmap(
+            [[d] for d in post_ft_drop],
+            row_labels=classes,
+            col_labels=["drop after finetune"],
+            title=f"{stem} — per-class drop after finetune (vs before prune)",
+            cbar_label="drop (pp)",
+            out_path=out_dir / f"{stem}_post_ft_drop_heatmap.png",
+            dpi=dpi,
+            cmap="Reds",
+        )
+        saved.append(path)
+
+        net = []
+        for c in classes:
+            if c in before and c in after_ft:
+                net.append(after_ft[c] - before[c])
+            else:
+                net.append(float("nan"))
+        path = plot_matrix_heatmap(
+            [[v] for v in net],
+            row_labels=classes,
+            col_labels=["net Δ"],
+            title=f"{stem} — net change (after finetune − before prune)",
+            cbar_label="Δ accuracy (pp)",
+            out_path=out_dir / f"{stem}_net_delta_heatmap.png",
+            dpi=dpi,
+            diverging=True,
+        )
+        saved.append(path)
+
+        acc = [after_ft[c] if c in after_ft else float("nan") for c in classes]
+        path = plot_matrix_heatmap(
+            [[v] for v in acc],
+            row_labels=classes,
+            col_labels=["after finetune"],
+            title=f"{stem} — per-class accuracy after finetune",
+            cbar_label="accuracy (%)",
+            out_path=out_dir / f"{stem}_after_ft_acc_heatmap.png",
+            dpi=dpi,
+            cmap="RdYlGn",
+            vmin=0,
+            vmax=100,
+        )
+        saved.append(path)
+
+    return saved
 
 
 def plot_experiment(
     results_path: str | Path,
     *,
     out_dir: str | Path,
-    show_per_class: bool = False,
     dpi: int = 120,
 ) -> list[Path]:
     results_path = Path(results_path)
@@ -118,25 +134,17 @@ def plot_experiment(
     data = load_results(results_path)
     stem = stem_from_results(data, results_path)
     saved: list[Path] = []
-
-    # --- 1. Stage accuracy / primary metric ---
     eval_block = data.get("eval") or {}
+
+    # --- 1. Stage top-1 ---
     stage_vals = _stage_metrics(eval_block)
     if any(v is not None for v in stage_vals.values()):
         fig, ax = plt.subplots(figsize=(7, 4))
         labels = [STAGE_LABELS[s] for s in STAGES]
         values = [stage_vals[s] if stage_vals[s] is not None else 0.0 for s in STAGES]
-        colors = ["#4c72b0", "#dd8452", "#55a868"]
-        ax.bar(labels, values, color=colors)
-        metric_name = "metric"
-        for s in STAGES:
-            block = eval_block.get(s) or {}
-            found = _primary_metric(block)
-            if found:
-                metric_name = found[0]
-                break
-        ax.set_ylabel(metric_name)
-        ax.set_title(f"{stem} — eval by stage")
+        ax.bar(labels, values, color=["#4c72b0", "#dd8452", "#55a868"])
+        ax.set_ylabel("top1")
+        ax.set_title(f"{stem} — top-1 by stage")
         ax.grid(axis="y", alpha=0.3)
         fig.tight_layout()
         path = out_dir / f"{stem}_stages.png"
@@ -144,7 +152,10 @@ def plot_experiment(
         plt.close(fig)
         saved.append(path)
 
-    # --- 2. Training curves (pre_adapt + finetune) ---
+    # --- 2. Prune drop + net delta + after-ft heatmaps ---
+    saved.extend(_plot_single_run_heatmaps(eval_block, stem=stem, out_dir=out_dir, dpi=dpi))
+
+    # --- 3. Training curves ---
     finetune = data.get("finetune") or {}
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
     any_curve = False
@@ -162,7 +173,7 @@ def plot_experiment(
         if any(v is not None for v in val_scores):
             val_epochs = [e for e, v in zip(epochs, val_scores) if v is not None]
             val_vals = [v for v in val_scores if v is not None]
-            ax.plot(val_epochs, val_vals, label="val metric", color="#55a868")
+            ax.plot(val_epochs, val_vals, label="val top1", color="#55a868")
         ax.set_xlabel("epoch")
         ax.set_title(title)
         ax.grid(alpha=0.3)
@@ -177,7 +188,27 @@ def plot_experiment(
     else:
         plt.close(fig)
 
-    # --- 3. Params & FLOPs ---
+    # --- 4. Dedicated finetune top-1 vs epoch ---
+    from prune_runner.viz.metrics import RunRecord
+
+    run = RunRecord(path=results_path, data=data, stem=stem, importance="", ratio=0.0)
+    epochs, scores = finetune_top1_history(run)
+    valid = [(e, s) for e, s in zip(epochs, scores) if not math.isnan(s)]
+    if valid:
+        fig, ax = plt.subplots(figsize=(6, 3.5))
+        es, ss = zip(*valid)
+        ax.plot(es, ss, marker="o", color="#55a868")
+        ax.set_xlabel("epoch")
+        ax.set_ylabel("val top1")
+        ax.set_title(f"{stem} — finetune val top-1")
+        ax.grid(alpha=0.3)
+        fig.tight_layout()
+        path = out_dir / f"{stem}_top1_vs_epoch.png"
+        fig.savefig(path, dpi=dpi)
+        plt.close(fig)
+        saved.append(path)
+
+    # --- 5. Params & FLOPs ---
     compute = data.get("compute") or {}
     model_info = data.get("model") or {}
     if compute.get("before_prune") or compute.get("after_prune"):
@@ -201,29 +232,27 @@ def plot_experiment(
         plt.close(fig)
         saved.append(path)
 
-    # --- 4. Per-class before prune vs after finetune (always when both stages logged) ---
-    before_after = _plot_per_class_before_after(eval_block, stem=stem, out_dir=out_dir, dpi=dpi)
-    if before_after:
-        saved.append(before_after)
-
-    # --- 5. Per-class after finetune only (optional) ---
-    if show_per_class:
-        after = eval_block.get("after_finetune") or {}
-        per_class = after.get("per_class") or {}
-        if per_class:
-            classes, accs = _per_class_sorted(per_class)
-            fig, ax = plt.subplots(figsize=(max(8, len(classes) * 0.15), 4))
-            ax.bar(range(len(classes)), accs, color="#55a868")
-            ax.set_xticks(range(len(classes)))
-            ax.set_xticklabels(classes, rotation=90, fontsize=7)
-            ax.set_ylabel("accuracy (%)")
-            ax.set_title(f"{stem} — per-class (after finetune)")
-            ax.grid(axis="y", alpha=0.3)
-            fig.tight_layout()
-            path = out_dir / f"{stem}_per_class.png"
-            fig.savefig(path, dpi=dpi)
-            plt.close(fig)
-            saved.append(path)
+    # --- 6. Top-1 prune drop summary (single run) ---
+    b = stage_top1(eval_block, "before_prune")
+    ap = stage_top1(eval_block, "after_prune_pre_finetune")
+    aft = stage_top1(eval_block, "after_finetune")
+    if not math.isnan(b) and not math.isnan(ap):
+        fig, ax = plt.subplots(figsize=(5, 3))
+        drops = [b - ap]
+        if not math.isnan(aft):
+            drops.append(b - aft)
+            labels = ["after prune", "after finetune"]
+        else:
+            labels = ["after prune"]
+        ax.bar(labels[: len(drops)], drops[: len(labels)], color=["#dd8452", "#55a868"][: len(drops)])
+        ax.set_ylabel("top1 drop vs before prune (pp)")
+        ax.set_title(f"{stem} — top-1 drop")
+        ax.grid(axis="y", alpha=0.3)
+        fig.tight_layout()
+        path = out_dir / f"{stem}_top1_drop.png"
+        fig.savefig(path, dpi=dpi)
+        plt.close(fig)
+        saved.append(path)
 
     return saved
 
@@ -238,18 +267,11 @@ def plot_experiment_comparison(
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     series: list[tuple[str, dict[str, float | None]]] = []
-    metric_name = "metric"
     for rp in results_paths:
         data = load_results(rp)
         stem = stem_from_results(data, Path(rp))
         eval_block = data.get("eval") or {}
-        stage_vals = _stage_metrics(eval_block)
-        series.append((stem, stage_vals))
-        for s in STAGES:
-            block = eval_block.get(s) or {}
-            found = _primary_metric(block)
-            if found:
-                metric_name = found[0]
+        series.append((stem, _stage_metrics(eval_block)))
 
     fig, ax = plt.subplots(figsize=(8, 4))
     x = range(len(STAGES))
@@ -260,7 +282,7 @@ def plot_experiment_comparison(
         ax.bar(offsets, vals, width=width, label=stem)
     ax.set_xticks(list(x))
     ax.set_xticklabels([STAGE_LABELS[s] for s in STAGES])
-    ax.set_ylabel(metric_name)
+    ax.set_ylabel("top1")
     ax.set_title("Experiment comparison")
     ax.legend(fontsize=8)
     ax.grid(axis="y", alpha=0.3)
