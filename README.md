@@ -41,7 +41,27 @@ python list_modules.py --config configs/examples/resnet18_cls.yaml
 # Resume training from a checkpoint (model + optimizer)
 python resume_train.py --config configs/examples/resnet18_cls.yaml \
   --checkpoint checkpoints/post_finetune/resnet18_cls.pt --epochs 10
+
+# Plot metrics from a finished run (writes PNGs under figures/)
+python plot_results.py results/resnet18_cls.json
+python plot_results.py results/run_a.json results/run_b.json --compare
+python plot_results.py results/resnet_prune_1.json --per-class
 ```
+
+---
+
+## Visualize results
+
+After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py` to generate figures (requires `matplotlib`):
+
+| Output | Contents |
+|--------|----------|
+| `{stem}_stages.png` | `top1` (or `mAP`) at before prune / after prune / after finetune |
+| `{stem}_training.png` | Train loss and validation metric per epoch (`finetune.*.history`) |
+| `{stem}_compute.png` | Parameters and FLOPs before vs after prune |
+| `{stem}_per_class.png` | Per-class accuracy after finetune (`--per-class` only) |
+
+Figures are written to `figures/{stem}/` by default (gitignored). Use `--compare` to overlay multiple runs on one bar chart.
 
 ---
 
@@ -86,8 +106,10 @@ The **git repo** is named `pruning_experimentation/`. The **Python package** ins
 | `metrics/` | **Yes** | Detection mAP / extra eval hooks |
 | `prune_runner/` | Rarely | Core Python package (pipeline, prune, eval) |
 | `run.py` | No | CLI entrypoint |
+| `plot_results.py` | No | Plot `results/*.json` → `figures/` |
 | `list_modules.py` | No | List prunable layer names |
 | `results/` | Auto | Experiment JSON (gitignored) |
+| `figures/` | Auto | Plots from `plot_results.py` (gitignored) |
 | `checkpoints/` | Auto | Weights snapshots (gitignored) |
 | `data/dataset/` | **Yes** | Local images for examples |
 
