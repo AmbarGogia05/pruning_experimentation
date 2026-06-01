@@ -56,10 +56,19 @@ def stage_top1(eval_block: dict[str, Any], stage: str) -> float:
     return found[1] if found else MISSING
 
 
+def to_percent_accuracy(values: dict[str, float]) -> dict[str, float]:
+    """Old results store per_class as 0–1; top1 is already 0–100."""
+    if not values:
+        return values
+    if max(values.values()) <= 1.0:
+        return {k: float(v) * 100.0 for k, v in values.items()}
+    return {k: float(v) for k, v in values.items()}
+
+
 def per_class_dict(eval_block: dict[str, Any], stage: str) -> dict[str, float]:
     block = eval_block.get(stage) or {}
     raw = block.get("per_class") or {}
-    return {str(k): float(v) for k, v in raw.items()}
+    return to_percent_accuracy({str(k): float(v) for k, v in raw.items()})
 
 
 def union_class_ids(*dicts: dict[str, float]) -> list[str]:

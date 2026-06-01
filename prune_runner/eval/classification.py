@@ -37,7 +37,7 @@ def evaluate_classification(
     per_class = {}
     for c in range(num_classes):
         if per_class_total[c] > 0:
-            per_class[str(c)] = per_class_correct[c] / per_class_total[c]
+            per_class[str(c)] = 100.0 * per_class_correct[c] / per_class_total[c]
 
     return {
         "top1": 100.0 * correct / max(total, 1),

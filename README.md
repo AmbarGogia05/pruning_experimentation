@@ -60,17 +60,15 @@ After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py
 
 | Output | Contents |
 |--------|----------|
-| `{stem}_stages.png` | Top-1 at before prune / after prune / after finetune |
-| `{stem}_prune_drop_heatmap.png` | Per-class drop right after prune (before − after_prune) |
-| `{stem}_post_ft_drop_heatmap.png` | Per-class drop after finetune (before − after_finetune) |
-| `{stem}_net_delta_heatmap.png` | Signed net change (after finetune − before); same info as post_ft_drop |
-| `{stem}_after_ft_acc_heatmap.png` | Absolute per-class accuracy after finetune |
-| `{stem}_top1_drop.png` | Top-1 drop vs before prune |
-| `{stem}_top1_vs_epoch.png` | Val top-1 during post-prune finetune |
-| `{stem}_training.png` | Train loss + val top-1 (pre-adapt and finetune panels) |
+| `{stem}_per_class_drops.png` | **Main figure:** horizontal bars, sorted by harm — prune drop vs remaining drop after finetune |
+| `{stem}_stages.png` | Overall top-1 at three pipeline stages |
+| `{stem}_top1_drop.png` | Overall top-1 drop vs before prune |
+| `{stem}_finetune_top1.png` | Val top-1 per epoch during finetune (if logged) |
 | `{stem}_compute.png` | Parameters and FLOPs before vs after prune |
 
-Missing per-class keys (no val images for that class) show as **gray** in heatmaps, not as zero.
+Single-run mode intentionally skips 1-column heatmaps (hard to read). Use **`--sweep`** for class × ratio heatmaps across many runs.
+
+`per_class` in JSON is stored as **percent (0–100)**; older runs with 0–1 fractions are scaled automatically when plotting.
 
 ### Sweep → `figures/{study_name}/`
 
