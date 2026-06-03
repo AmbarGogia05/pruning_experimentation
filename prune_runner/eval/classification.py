@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
@@ -16,6 +17,7 @@ def evaluate_classification(
     model.eval()
     correct = 0
     total = 0
+    loss_sum = 0.0
     if num_classes is None:
         num_classes = 1000
     per_class_correct = [0] * num_classes
@@ -26,6 +28,7 @@ def evaluate_classification(
         images = images.to(device)
         targets = targets.to(device)
         logits = model(images)
+        loss_sum += F.cross_entropy(logits, targets, reduction="sum").item()
         preds = logits.argmax(dim=1)
         correct += (preds == targets).sum().item()
         total += targets.numel()
@@ -39,7 +42,9 @@ def evaluate_classification(
         if per_class_total[c] > 0:
             per_class[str(c)] = 100.0 * per_class_correct[c] / per_class_total[c]
 
+    n = max(total, 1)
     return {
-        "top1": 100.0 * correct / max(total, 1),
+        "top1": 100.0 * correct / n,
+        "val_loss": loss_sum / n,
         "per_class": per_class,
     }

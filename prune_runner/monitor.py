@@ -208,6 +208,8 @@ class ExperimentMonitor:
                 self._tb_scalar(f"{base}/train_loss", record.get("train_loss"), epoch)
                 val = record.get("val") or {}
                 self._tb_scalar(f"{base}/val_top1", eval_top1(val), epoch)
+                if "val_loss" in val:
+                    self._tb_scalar(f"{base}/val_loss", float(val["val_loss"]), epoch)
                 if "lr" in record:
                     self._tb_scalar(f"{base}/lr", record.get("lr"), epoch)
             if on_flush is not None and self.flush_each_epoch:

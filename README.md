@@ -249,9 +249,12 @@ Copy an example from `configs/examples/` and edit. The **results filename** is d
 |-----|---------|----------------|
 | `enabled` | `true` | Run validation each epoch and maybe stop early |
 | `patience` | `5` | Epochs without improvement before stop |
-| `monitor` | `val_top1` | Metric to watch (`val_top1`, `top1`, `train_loss`, or any key from detection metrics e.g. `mAP`) |
-| `mode` | `max` | `max` for accuracy/mAP, `min` for loss |
+| `monitor` | `val_top1` | Metric to watch: `val_top1` / `top1`, `val_loss` (classification), `train_loss`, or any key returned by detection metric plugins (e.g. `mAP`) |
+| `mode` | `max` | `max` for accuracy/mAP, `min` for loss (`val_loss`, `train_loss`) |
 | `min_delta` | `0.1` | Minimum change to count as improvement |
+| `restore_best_weights` | `true` | After train (early or full epochs), reload **model weights** from the best epoch on `monitor` before post-train eval and `.pt` save |
+
+**Checkpoint caveat (early stopping):** With `restore_best_weights: true`, saved `post_finetune` / `post_adapt` files contain **best-epoch weights** but **optimizer state from the last epoch** trained. That is fine for eval and for the next prune round (new optimizer). It can be a poor match if you **`resume_train.py`** from that file expecting a consistent weights+optimizer pair at `best_epoch`. See `docs/ALGORITHMS.md` (limitation section).
 
 **`lr_scheduler` (under `pre_adapt` or `finetune`):**
 
@@ -271,9 +274,10 @@ finetune:
   early_stopping:
     enabled: true
     patience: 5
-    monitor: val_top1
-    mode: max
-    min_delta: 0.1
+    monitor: val_loss
+    mode: min
+    min_delta: 0.001
+    restore_best_weights: true
 ```
 
 **Common patterns:**
@@ -372,7 +376,7 @@ Each checkpoint (`.pt`) contains:
 |-------|------------------|-------|
 | `post_adapt` | Yes | Resume pre-adapt or use weights for later stages |
 | `post_prune` | **No** | Structural prune changes parameter shapes — start a **new** optimizer for finetune |
-| `post_finetune` | Yes | Best point to resume / extend training |
+| `post_finetune` | Yes | Resume / extend training; see early-stopping weights vs optimizer caveat above |
 
 **Resume / extend training:**
 
@@ -438,7 +442,7 @@ Written to `results/<config_stem>.json` (unique suffix if collision).
 | Fit new head before metrics | YAML `pre_adapt` + `trainable_modules` |
 | Skip pre-adapt (already trained) | `pre_adapt.enabled: false` |
 | More/fewer recovery epochs | YAML `finetune.epochs` |
-| Early stopping on val accuracy | YAML `finetune.early_stopping` |
+| Early stopping on val loss / accuracy | YAML `finetune.early_stopping` (restores best weights by default) |
 | Cosine LR during finetune | YAML `finetune.lr_scheduler` |
 | Resume after stopping early | `python resume_train.py --checkpoint ...` |
 | Another torchvision model | YAML `model.builder` + `model.weights` |

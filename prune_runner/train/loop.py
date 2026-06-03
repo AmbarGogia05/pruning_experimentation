@@ -29,6 +29,14 @@ def make_optimizer(model: nn.Module, train_cfg: TrainConfig) -> torch.optim.Opti
     )
 
 
+def _snapshot_model_state(model: nn.Module) -> dict[str, torch.Tensor]:
+    return {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+
+def _restore_model_state(model: nn.Module, state: dict[str, torch.Tensor], device: torch.device) -> None:
+    model.load_state_dict({k: v.to(device) for k, v in state.items()})
+
+
 def _is_improvement(current: float, best: float, mode: str, min_delta: float) -> bool:
     if mode == "max":
         return current > best + min_delta
@@ -48,6 +56,8 @@ def _monitor_value(
         return float(val_metrics[monitor])
     if monitor == "val_top1" and "top1" in val_metrics:
         return float(val_metrics["top1"])
+    if monitor == "val_loss" and "val_loss" in val_metrics:
+        return float(val_metrics["val_loss"])
     raise KeyError(f"Monitor '{monitor}' not found in validation metrics: {list(val_metrics.keys())}")
 
 
@@ -81,11 +91,13 @@ def train_with_config(
     best_monitor = float("-inf") if es.mode == "max" else float("inf")
     epochs_without_improvement = 0
     best_epoch = start_epoch
+    best_state: dict[str, torch.Tensor] | None = None
     history: list[dict[str, Any]] = []
 
     last_loss = 0.0
     stopped_early = False
     epochs_run = 0
+    restored_best = False
 
     for epoch_idx in range(train_cfg.epochs):
         epoch_num = start_epoch + epoch_idx + 1
@@ -127,11 +139,22 @@ def train_with_config(
                 best_monitor = current
                 best_epoch = epoch_num
                 epochs_without_improvement = 0
+                if es.restore_best_weights:
+                    best_state = _snapshot_model_state(model)
             else:
                 epochs_without_improvement += 1
                 if epochs_without_improvement >= es.patience:
                     stopped_early = True
                     break
+
+    if es.enabled and es.restore_best_weights and best_state is not None:
+        _restore_model_state(model, best_state, device)
+        restored_best = True
+        model.train()
+        print(
+            f"Early stopping: restored best weights from epoch {best_epoch} "
+            f"({es.monitor}={best_monitor:.6g})"
+        )
 
     stats: dict[str, Any] = {
         "final_train_loss": float(last_loss),
@@ -143,8 +166,11 @@ def train_with_config(
     if es.enabled:
         stats["early_stopping"] = {
             "monitor": es.monitor,
+            "mode": es.mode,
             "best_value": float(best_monitor),
             "best_epoch": best_epoch,
+            "restore_best_weights": es.restore_best_weights,
+            "restored_best_weights": restored_best,
         }
     return stats, optimizer
 

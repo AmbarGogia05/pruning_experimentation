@@ -64,7 +64,12 @@ def main() -> None:
         model.train()
         return m
 
-    eval_fn_use = eval_fn if train_cfg.early_stopping.enabled else None
+    section = cfg.section(args.section)
+    eval_fn_use = eval_fn if (
+        train_cfg.early_stopping.enabled
+        or train_cfg.lr_scheduler.enabled
+        or section.get("validate_each_epoch")
+    ) else None
     stats, optimizer = train_with_config(
         model,
         train_loader,

@@ -291,9 +291,13 @@ function TRAIN_WITH_CONFIG(model, train_loader, train_cfg, step_fn, eval_fn opti
             current ← val_metrics[monitor] or train_loss
             if improved(current, best_monitor, min_delta):
                 reset patience
+                if restore_best_weights: best_state ← CPU copy of model.state_dict()
             else:
                 patience_counter++
                 if patience_counter >= patience: BREAK
+
+    if early_stopping.enabled and restore_best_weights and best_state:
+        model.load_state_dict(best_state)   # use best val_loss / val_top1 weights
 
     return stats (history, final_train_loss, early_stopping meta), optimizer
 ```
@@ -310,9 +314,29 @@ function TRAIN_WITH_CONFIG(model, train_loader, train_cfg, step_fn, eval_fn opti
 | You expect | Implemented? |
 |------------|----------------|
 | Custom loss / detector forward | Yes — `training_step` on model plugin |
-| Early stopping on `val_top1` | Yes |
-| Restore optimizer to continue same finetune block | Yes — `resume_train.py` (same shapes) |
-| Restore optimizer after prune | **No** — invalid; pipeline always `optimizer=None` |
+| Early stopping on `val_top1` / `val_loss` | Yes |
+| Restore **model weights** to best epoch after early stopping | Yes — `restore_best_weights` (default `true`) |
+| Restore **optimizer** to best epoch after early stopping | **No** — see limitation below |
+| Resume finetune via `resume_train.py` (same shapes, no new prune) | Yes — loads saved `.pt`; optimizer may not match weights if early stopping ran |
+| Restore optimizer after prune | **No** — invalid; pipeline always `optimizer=None` for next finetune |
+
+### Limitation: best weights vs optimizer in finetune checkpoints
+
+When `early_stopping.enabled` and `restore_best_weights: true` (default):
+
+1. Each improving epoch snapshots **model weights** (CPU).
+2. Training may stop early on a **later** epoch; weights are reloaded from the best epoch before eval and checkpoint write.
+3. The **optimizer** `state_dict` in memory is still from the **last** epoch trained, not from the best epoch.
+
+So `checkpoints/post_finetune_r{k}/{stem}.pt` and `post_adapt/{stem}.pt` can contain **best model weights** + **last-epoch Adam (or SGD) state**. Metadata `epoch` / `early_stopping.best_epoch` refer to the best epoch; optimizer tensors do not.
+
+| Impact | Severity |
+|--------|----------|
+| Post-finetune eval, JSON, next **prune round** (new `optimizer=None`) | **None** — only weights matter |
+| `resume_train.py` on that checkpoint | **Low–medium** — continued training may be slightly off until optimizer re-stabilizes |
+| Expecting a bit-exact “resume from epoch *k*” | **Mismatch** — not supported without saving a separate best checkpoint (weights + optimizer) at improvement time |
+
+Prune checkpoints (`post_prune_r{k}`) are **model-only** by design (shapes change); this limitation applies only to training-stage saves (`post_adapt`, `post_finetune_r{k}`).
 
 ---
 

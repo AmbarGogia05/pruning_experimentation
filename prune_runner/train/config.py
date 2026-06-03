@@ -11,6 +11,7 @@ class EarlyStoppingConfig:
     monitor: str = "val_top1"
     mode: str = "max"
     min_delta: float = 0.0
+    restore_best_weights: bool = True
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> EarlyStoppingConfig:
@@ -24,6 +25,7 @@ class EarlyStoppingConfig:
             monitor=str(raw.get("monitor", "val_top1")),
             mode=mode,
             min_delta=float(raw.get("min_delta", 0.0)),
+            restore_best_weights=bool(raw.get("restore_best_weights", True)),
         )
 
 
