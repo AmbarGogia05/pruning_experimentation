@@ -82,7 +82,7 @@ class ExperimentMonitor:
     def bind_results(self, results: dict[str, Any]) -> None:
         self._results = results
         if self.live_enabled and self._results_path:
-            self.flush("initialized", checkpoint="start")
+            self.flush("start")
 
     def results_path(self) -> Path | None:
         return self._results_path
