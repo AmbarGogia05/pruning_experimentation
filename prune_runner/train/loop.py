@@ -62,6 +62,7 @@ def train_with_config(
     eval_fn: Callable[[], dict[str, Any]] | None = None,
     start_epoch: int = 0,
     optimizer: torch.optim.Optimizer | None = None,
+    on_epoch_end: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any], torch.optim.Optimizer]:
     model.train()
     optimizer = optimizer or make_optimizer(model, train_cfg)
@@ -116,6 +117,8 @@ def train_with_config(
             record["lr"] = float(optimizer.param_groups[0]["lr"])
 
         history.append(record)
+        if on_epoch_end is not None:
+            on_epoch_end(dict(record))
 
         if es.enabled:
             current = _monitor_value(es.monitor, last_loss, val_metrics)

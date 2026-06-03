@@ -133,7 +133,18 @@ Every full experiment follows the same order:
 - `checkpoints/post_finetune_r{k}/{stem}.pt` (model + optimizer for resume **within** that finetune block)
 - Legacy aliases `post_prune/` and `post_finetune/` point at the **last** round
 
-If a file already exists, a suffix is added (`_001`, `_002`, …) — same rule for `results/{stem}.json`.
+**Live monitoring** (default `output.live_results: true`): `results/{stem}.json` is rewritten after each milestone (baseline, after each prune, after each finetune) and optionally after every training epoch (`flush_each_epoch: true`). `metadata.status` is `running` until the run finishes (`complete`). Ctrl+C saves `interrupted` partial results.
+
+**TensorBoard** (default `output.tensorboard.enabled: true`):
+
+```bash
+tensorboard --logdir runs/
+# or the path in metadata.tensorboard_log_dir inside the JSON
+```
+
+Scalars include top-1 at each stage, per-class drop summaries, params/FLOPs, and per-epoch train loss / val top-1 during finetune.
+
+Set `output.overwrite_results: false` to fall back to suffixed JSON names (`stem_001.json`) when the file already exists. Checkpoints still use suffixes when colliding.
 
 ---
 
@@ -339,6 +350,9 @@ See the **`pre_adapt`** section above for `early_stopping` and `lr_scheduler` de
 | Key | Example | What it does |
 |-----|---------|----------------|
 | `save_checkpoints` | `true` | Write `.pt` files under `checkpoints/<stage>/` |
+| `live_results` | `true` | Incrementally write `results/{stem}.json` during the run |
+| `flush_each_epoch` | `true` | Also flush JSON after each train epoch (finetune / pre_adapt) |
+| `tensorboard.enabled` | `true` | Log scalars under `runs/{stem}/` (or `tensorboard.log_dir`) |
 
 ---
 

@@ -65,3 +65,10 @@ eval:
 
 output:
   save_checkpoints: true
+  live_results: true
+  overwrite_results: true
+  flush_each_epoch: true
+  tensorboard:
+    enabled: true
+    log_dir: runs
+    flush_each_epoch: true

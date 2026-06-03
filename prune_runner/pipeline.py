@@ -12,6 +12,7 @@ from prune_runner.model.build import build_model
 from prune_runner.pruning.pruner import structured_prune
 from prune_runner.pruning.schedule import cumulative_prune_targets, round_prune_ratio
 from prune_runner.registry import ensure_project_on_path, load_plugin
+from prune_runner.monitor import ExperimentMonitor
 from prune_runner.results.flops import measure_compute
 from prune_runner.results.writer import save_results
 from prune_runner.train.checkpoint import save_stage_checkpoint
@@ -90,6 +91,23 @@ def _snapshot_model_stats(
     }
 
 
+def _sync_legacy_eval(results: dict[str, Any], *, finetune_enabled: bool) -> None:
+    rounds = results.get("rounds") or []
+    if not rounds:
+        return
+    last = rounds[-1]
+    results["eval"]["after_prune_pre_finetune"] = last["eval"]["after_prune_pre_finetune"]
+    if finetune_enabled and last["eval"].get("after_finetune") is not None:
+        results["eval"]["after_finetune"] = last["eval"]["after_finetune"]
+        if last.get("finetune"):
+            results["finetune"]["post_prune"] = last["finetune"]
+    else:
+        aft = last["eval"].get("after_finetune")
+        results["eval"]["after_finetune"] = (
+            aft if aft is not None else last["eval"]["after_prune_pre_finetune"]
+        )
+
+
 def _make_eval_fn(model, val_loader, device, cfg, num_classes):
     def eval_fn():
         model.eval()
@@ -116,6 +134,7 @@ def _run_train_stage(
     checkpoint_stage: str | None = None,
     optimizer: torch.optim.Optimizer | None = None,
     start_epoch: int = 0,
+    on_epoch_end=None,
 ) -> tuple[dict[str, Any], torch.optim.Optimizer | None, str | None]:
     section = cfg.section(section_name)
     train_cfg = TrainConfig.from_section(section)
@@ -135,6 +154,7 @@ def _run_train_stage(
         eval_fn=eval_fn,
         start_epoch=start_epoch,
         optimizer=optimizer,
+        on_epoch_end=on_epoch_end,
     )
 
     ck_path = None
@@ -209,6 +229,12 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
         "rounds": [],
     }
 
+    monitor = ExperimentMonitor(cfg, results_dir=results_dir, project_root=root)
+    monitor.bind_results(results)
+    monitor.install_interrupt_handler()
+    if monitor.tensorboard_log_dir():
+        results["metadata"]["tensorboard_log_dir"] = str(monitor.tensorboard_log_dir())
+
     # --- Pre-prune adaptation ---
     pre_cfg = cfg.section("pre_adapt")
     if bool(pre_cfg.get("enabled", True)):
@@ -217,6 +243,16 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             set_trainable_whitelist(model, trainable)
         else:
             set_all_trainable(model)
+        pre_history: list[dict[str, Any]] = []
+        tb_pre = monitor.make_train_epoch_callback(section="pre_adapt", round_idx=None)
+
+        def _on_pre_adapt_epoch(record: dict[str, Any]) -> None:
+            pre_history.append(dict(record))
+            results["finetune"]["pre_adapt"] = {"history": pre_history}
+            tb_pre(record)
+            if monitor.flush_each_epoch:
+                monitor.flush("pre_adapt_epoch")
+
         adapt_stats, _, ck = _run_train_stage(
             model=model,
             train_loader=train_loader,
@@ -229,10 +265,12 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             checkpoints_dir=checkpoints_dir,
             stem=cfg.stem,
             save_ckpt=save_ckpt,
+            on_epoch_end=_on_pre_adapt_epoch,
         )
         results["finetune"]["pre_adapt"] = adapt_stats
         if ck:
             results["checkpoints"]["post_adapt"] = ck
+        monitor.flush("pre_adapt")
 
     set_all_trainable(model)
 
@@ -243,6 +281,15 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
     results["compute"] = {"before_prune": compute_before}
     results["model"] = {"params_before": params_before}
     initial_flops = float(compute_before["flops"])
+    monitor.log_eval("before_prune", results["eval"]["before_prune"], step=0)
+    monitor.log_model_stats(
+        "before_prune",
+        params=params_before,
+        flops=initial_flops,
+        param_fraction_removed=0.0,
+        step=0,
+    )
+    monitor.flush("before_prune")
 
     eval_initial = results["eval"]["before_prune"]
     prev_cumulative = 0.0
@@ -306,7 +353,42 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             results["checkpoints"][f"post_prune_r{round_idx}"] = ck
             round_rec["checkpoint_post_prune"] = ck
 
+        round_rec["metrics"] = _round_metrics(
+            eval_initial,
+            eval_at_round_start,
+            eval_after_prune,
+            None,
+        )
+        results["rounds"].append(round_rec)
+        _sync_legacy_eval(results, finetune_enabled=finetune_enabled)
+        monitor.log_round_eval(
+            round_idx,
+            cumulative,
+            stage="after_prune",
+            metrics=eval_after_prune,
+            top1_drop=round_rec["metrics"]["top1_drop"].get("after_prune_vs_initial"),
+            per_class_drop=round_rec["per_class_drop"].get("after_prune_vs_initial"),
+        )
+        monitor.log_model_stats(
+            f"round_{round_idx}_after_prune",
+            params=snap_prune["params"],
+            flops=float(snap_prune["flops"]),
+            param_fraction_removed=snap_prune.get("param_fraction_removed_vs_initial"),
+            step=int(cumulative * 1000) + round_idx,
+        )
+        monitor.flush(f"round_{round_idx}_after_prune")
+
         if finetune_enabled:
+            round_rec["finetune"] = {"history": [], "status": "running"}
+            tb_ft = monitor.make_train_epoch_callback(section="finetune", round_idx=round_idx)
+
+            def _on_finetune_epoch(record: dict[str, Any]) -> None:
+                round_rec["finetune"]["history"].append(dict(record))
+                results["rounds"][-1] = round_rec
+                tb_ft(record)
+                if monitor.flush_each_epoch:
+                    monitor.flush(f"round_{round_idx}_finetune_epoch")
+
             ft_stats, _, ck = _run_train_stage(
                 model=model,
                 train_loader=train_loader,
@@ -321,6 +403,7 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
                 save_ckpt=save_ckpt,
                 checkpoint_stage=f"post_finetune_r{round_idx}",
                 optimizer=None,
+                on_epoch_end=_on_finetune_epoch,
             )
             eval_after_finetune = run_eval(model, val_loader, device, cfg, num_classes)
             snap_ft = _snapshot_model_stats(model, example_inputs, params_before=params_before)
@@ -352,19 +435,32 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             eval_after_prune,
             round_rec["eval"].get("after_finetune"),
         )
-
-        results["rounds"].append(round_rec)
+        results["rounds"][-1] = round_rec
+        _sync_legacy_eval(results, finetune_enabled=finetune_enabled)
+        if finetune_enabled and round_rec["eval"].get("after_finetune"):
+            monitor.log_round_eval(
+                round_idx,
+                cumulative,
+                stage="after_finetune",
+                metrics=round_rec["eval"]["after_finetune"],
+                top1_drop=round_rec["metrics"]["top1_drop"].get("after_finetune_vs_initial"),
+                per_class_drop=round_rec["per_class_drop"].get("after_finetune_vs_initial"),
+            )
+            if round_rec.get("model", {}).get("after_finetune"):
+                snap_ft = round_rec["model"]["after_finetune"]
+                monitor.log_model_stats(
+                    f"round_{round_idx}_after_finetune",
+                    params=snap_ft["params"],
+                    flops=float(snap_ft["flops"]),
+                    param_fraction_removed=snap_ft.get("param_fraction_removed_vs_initial"),
+                    step=int(cumulative * 1000) + round_idx,
+                )
+        monitor.flush(f"round_{round_idx}_complete")
 
     results["model"]["params_after"] = count_params(model)
     results["compute"]["after_prune"] = measure_compute(model, example_inputs)
 
-    last = results["rounds"][-1]
-    results["eval"]["after_prune_pre_finetune"] = last["eval"]["after_prune_pre_finetune"]
-    if finetune_enabled and last["eval"].get("after_finetune") is not None:
-        results["eval"]["after_finetune"] = last["eval"]["after_finetune"]
-        results["finetune"]["post_prune"] = last.get("finetune")
-    else:
-        results["eval"]["after_finetune"] = last["eval"]["after_prune_pre_finetune"]
+    _sync_legacy_eval(results, finetune_enabled=finetune_enabled)
 
     # Legacy single-checkpoint keys (last round)
     if save_ckpt:
@@ -378,6 +474,10 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
     results["pruning"] = pruning_record
     results["custom_metrics"] = run_custom_metrics(model, val_loader, device, cfg)
 
-    out_path = save_results(results_dir, cfg.stem, results)
-    print(f"Results saved to {out_path}")
+    live_path = monitor.finalize()
+    if live_path is not None:
+        out_path = live_path
+    else:
+        out_path = save_results(results_dir, cfg.stem, results)
+        print(f"Results saved to {out_path}")
     return results
