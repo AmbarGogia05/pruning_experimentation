@@ -11,6 +11,43 @@ from prune_runner.viz.metrics import to_percent_accuracy
 
 _PRIMARY_KEYS = ("top1", "mAP", "mAP_50", "mAP50")
 
+# Excel styling (openpyxl)
+_COLOR_TITLE_BG = "1F3864"
+_COLOR_TITLE_FG = "FFFFFF"
+_COLOR_SECTION_BG = "D6E4F0"
+_COLOR_SECTION_FG = "1F3864"
+_COLOR_META_LABEL = "F2F2F2"
+_COLOR_HEADER_SUMMARY = "4472C4"
+_COLOR_HEADER_STATIC = "5B9BD5"
+_COLOR_HEADER_PRE = "ED7D31"
+_COLOR_HEADER_POST = "70AD47"
+_COLOR_ROW_ALT = "F8FAFC"
+_COLOR_ROW_EVEN = "FFFFFF"
+_COLOR_BORDER = "B4C6E7"
+
+
+def _round_pct(val: Any) -> float | str:
+    if val is None or val == "":
+        return ""
+    if isinstance(val, (int, float)):
+        return round(float(val), 2)
+    return val
+
+
+def _is_percent_column(name: str) -> bool:
+    n = name.lower()
+    return (
+        "%" in name
+        or "(pp)" in name
+        or "top-1" in n
+        or "accuracy" in n
+        or "drop" in n
+    )
+
+
+def _format_row_values(row: dict[str, Any], fieldnames: list[str]) -> list[Any]:
+    return [_round_pct(row.get(f, "")) if _is_percent_column(f) else row.get(f, "") for f in fieldnames]
+
 
 @dataclass
 class ReportTables:
@@ -163,7 +200,13 @@ def _mean_drop(drop_map: dict[str, float] | None) -> float | None:
     if not drop_map:
         return None
     vals = [float(v) for v in drop_map.values()]
-    return round(sum(vals) / len(vals), 4) if vals else None
+    return _round_pct(sum(vals) / len(vals)) if vals else None
+
+
+def _per_class_round_label(row: dict[str, Any]) -> str:
+    ri = int(row.get("round", 0))
+    cum_pct = round(float(row.get("cumulative_pruning_ratio", 0)) * 100, 2)
+    return f"Round {ri} ({cum_pct}% target)"
 
 
 def _round_label(row: dict[str, Any]) -> str:
@@ -210,7 +253,7 @@ def build_report_tables(
             "Stage": "Baseline (before any pruning)",
             "Round index": "",
             "Cumulative prune target (%)": 0,
-            "Top-1 accuracy (%)": initial_top1,
+            "Top-1 accuracy (%)": _round_pct(initial_top1),
         }
     )
     for row in rounds:
@@ -222,10 +265,10 @@ def build_report_tables(
             {
                 "Stage": _round_label(row),
                 "Round index": int(row.get("round", 0)),
-                "Cumulative prune target (%)": round(
-                    float(row.get("cumulative_pruning_ratio", 0)) * 100, 1
+                "Cumulative prune target (%)": _round_pct(
+                    float(row.get("cumulative_pruning_ratio", 0)) * 100
                 ),
-                "Top-1 accuracy (%)": top1,
+                "Top-1 accuracy (%)": _round_pct(top1),
             }
         )
 
@@ -234,9 +277,9 @@ def build_report_tables(
             "Stage": "Baseline",
             "Round index": "",
             "Cumulative prune target (%)": 0,
-            "Top-1 at round start (%)": initial_top1,
+            "Top-1 at round start (%)": _round_pct(initial_top1),
             "Top-1 after prune (%)": "",
-            "Top-1 after finetune (%)": initial_top1,
+            "Top-1 after finetune (%)": _round_pct(initial_top1),
         }
     )
     for row in rounds:
@@ -247,15 +290,18 @@ def build_report_tables(
             {
                 "Stage": _round_label(row),
                 "Round index": int(row.get("round", 0)),
-                "Cumulative prune target (%)": round(
-                    float(row.get("cumulative_pruning_ratio", 0)) * 100, 1
+                "Cumulative prune target (%)": _round_pct(
+                    float(row.get("cumulative_pruning_ratio", 0)) * 100
                 ),
-                "Top-1 at round start (%)": t.get("at_round_start")
-                or _eval_top1(ev.get("at_round_start")),
-                "Top-1 after prune (%)": t.get("after_prune")
-                or _eval_top1(ev.get("after_prune_pre_finetune")),
-                "Top-1 after finetune (%)": t.get("after_finetune")
-                or _eval_top1(ev.get("after_finetune")),
+                "Top-1 at round start (%)": _round_pct(
+                    t.get("at_round_start") or _eval_top1(ev.get("at_round_start"))
+                ),
+                "Top-1 after prune (%)": _round_pct(
+                    t.get("after_prune") or _eval_top1(ev.get("after_prune_pre_finetune"))
+                ),
+                "Top-1 after finetune (%)": _round_pct(
+                    t.get("after_finetune") or _eval_top1(ev.get("after_finetune"))
+                ),
             }
         )
 
@@ -266,8 +312,8 @@ def build_report_tables(
             "Cumulative prune target (%)": 0,
             "Parameters (millions)": _fmt_millions(params_before),
             "FLOPs (GFLOPs)": _fmt_gflops(flops_before),
-            "% params removed vs baseline": 0,
-            "% FLOPs vs baseline": 100,
+            "% params removed vs baseline": _round_pct(0),
+            "% FLOPs vs baseline": _round_pct(100),
         }
     )
     for row in rounds:
@@ -278,13 +324,13 @@ def build_report_tables(
             {
                 "Stage": _round_label(row),
                 "Round index": int(row.get("round", 0)),
-                "Cumulative prune target (%)": round(
-                    float(row.get("cumulative_pruning_ratio", 0)) * 100, 1
+                "Cumulative prune target (%)": _round_pct(
+                    float(row.get("cumulative_pruning_ratio", 0)) * 100
                 ),
                 "Parameters (millions)": _fmt_millions(snap.get("params")),
                 "FLOPs (GFLOPs)": _fmt_gflops(snap.get("flops")),
-                "% params removed vs baseline": round(pf * 100, 2) if pf is not None else "",
-                "% FLOPs vs baseline": round(ff * 100, 2) if ff is not None else "",
+                "% params removed vs baseline": _round_pct(pf * 100) if pf is not None else "",
+                "% FLOPs vs baseline": _round_pct(ff * 100) if ff is not None else "",
             }
         )
 
@@ -295,11 +341,15 @@ def build_report_tables(
             {
                 "Stage": _round_label(row),
                 "Round index": int(row.get("round", 0)),
-                "Cumulative prune target (%)": round(
-                    float(row.get("cumulative_pruning_ratio", 0)) * 100, 1
+                "Cumulative prune target (%)": _round_pct(
+                    float(row.get("cumulative_pruning_ratio", 0)) * 100
                 ),
-                "Top-1 drop after prune vs baseline (pp)": td.get("after_prune_vs_initial"),
-                "Top-1 drop after finetune vs baseline (pp)": td.get("after_finetune_vs_initial"),
+                "Top-1 drop after prune vs baseline (pp)": _round_pct(
+                    td.get("after_prune_vs_initial")
+                ),
+                "Top-1 drop after finetune vs baseline (pp)": _round_pct(
+                    td.get("after_finetune_vs_initial")
+                ),
                 "Mean per-class drop after prune (pp)": _mean_drop(
                     (row.get("per_class_drop") or {}).get("after_prune_vs_initial")
                 ),
@@ -309,25 +359,23 @@ def build_report_tables(
             }
         )
 
-    wide_cols = [
+    static_cols = [
         "Class ID",
         "Class name",
         "Train images",
         "Val images",
         "Initial accuracy — before prune (%)",
     ]
+    pre_cols: list[str] = []
+    post_cols: list[str] = []
     for row in rounds:
-        ri = int(row.get("round", 0))
-        cum_pct = int(float(row.get("cumulative_pruning_ratio", 0)) * 100)
-        label = f"Round {ri} ({cum_pct}% target)"
-        wide_cols.extend(
-            [
-                f"{label} — at round start (%)",
-                f"{label} — after prune (%)",
-                f"{label} — after finetune (%)",
-            ]
-        )
-    report.per_class_wide_columns = wide_cols
+        label = _per_class_round_label(row)
+        pre_cols.append(f"{label} — at round start (%)")
+        pre_cols.append(f"{label} — after prune (%)")
+    for row in rounds:
+        label = _per_class_round_label(row)
+        post_cols.append(f"{label} — after finetune (%)")
+    report.per_class_wide_columns = static_cols + pre_cols + post_cols
 
     all_class_ids = sorted(
         set(initial_pc.keys())
@@ -347,21 +395,22 @@ def build_report_tables(
             "Class name": info.get("class_name", ""),
             "Train images": info.get("train_samples", ""),
             "Val images": info.get("val_samples", ""),
-            "Initial accuracy — before prune (%)": initial_pc.get(cid),
+            "Initial accuracy — before prune (%)": _round_pct(initial_pc.get(cid)),
         }
         for row in rounds:
-            ri = int(row.get("round", 0))
-            cum_pct = int(float(row.get("cumulative_pruning_ratio", 0)) * 100)
-            label = f"Round {ri} ({cum_pct}% target)"
+            label = _per_class_round_label(row)
             ev = row.get("eval") or {}
-            w[f"{label} — at round start (%)"] = _per_class_from_eval(ev.get("at_round_start")).get(
-                cid
+            w[f"{label} — at round start (%)"] = _round_pct(
+                _per_class_from_eval(ev.get("at_round_start")).get(cid)
             )
-            w[f"{label} — after prune (%)"] = _per_class_from_eval(
-                ev.get("after_prune_pre_finetune")
-            ).get(cid)
-            w[f"{label} — after finetune (%)"] = _per_class_from_eval(ev.get("after_finetune")).get(
-                cid
+            w[f"{label} — after prune (%)"] = _round_pct(
+                _per_class_from_eval(ev.get("after_prune_pre_finetune")).get(cid)
+            )
+        for row in rounds:
+            label = _per_class_round_label(row)
+            ev = row.get("eval") or {}
+            w[f"{label} — after finetune (%)"] = _round_pct(
+                _per_class_from_eval(ev.get("after_finetune")).get(cid)
             )
         report.per_class_wide.append(w)
 
@@ -380,7 +429,7 @@ def _write_section_csv(
     writer.writerow([description])
     writer.writerow(fieldnames)
     for row in rows:
-        writer.writerow([row.get(f, "") for f in fieldnames])
+        writer.writerow(_format_row_values(row, fieldnames))
 
 
 def export_results_csv(
@@ -456,6 +505,55 @@ def export_results_csv(
     return out_path
 
 
+def _xlsx_styles():
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    thin = Side(style="thin", color=_COLOR_BORDER)
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    wrap = Alignment(wrap_text=True, vertical="center")
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    return {
+        "border": border,
+        "wrap": wrap,
+        "center": center,
+        "title_font": Font(bold=True, size=16, color=_COLOR_TITLE_FG),
+        "subtitle_font": Font(size=11, color="D9E2F3"),
+        "section_font": Font(bold=True, size=12, color=_COLOR_SECTION_FG),
+        "section_fill": PatternFill("solid", fgColor=_COLOR_SECTION_BG),
+        "meta_label_fill": PatternFill("solid", fgColor=_COLOR_META_LABEL),
+        "header_font": Font(bold=True, color="FFFFFF", size=10),
+        "header_summary": PatternFill("solid", fgColor=_COLOR_HEADER_SUMMARY),
+        "header_static": PatternFill("solid", fgColor=_COLOR_HEADER_STATIC),
+        "header_pre": PatternFill("solid", fgColor=_COLOR_HEADER_PRE),
+        "header_post": PatternFill("solid", fgColor=_COLOR_HEADER_POST),
+        "row_alt": PatternFill("solid", fgColor=_COLOR_ROW_ALT),
+        "row_even": PatternFill("solid", fgColor=_COLOR_ROW_EVEN),
+        "pct_format": "0.00",
+        "int_format": "#,##0",
+    }
+
+
+def _apply_cell_style(cell, *, styles: dict, fill=None, font=None, align=None, fmt=None) -> None:
+    cell.border = styles["border"]
+    if fill is not None:
+        cell.fill = fill
+    if font is not None:
+        cell.font = font
+    if align is not None:
+        cell.alignment = align
+    if fmt is not None and isinstance(cell.value, (int, float)):
+        cell.number_format = fmt
+
+
+def _header_fill_for_column(col_name: str, static_cols: list[str], pre_cols: list[str]) -> str:
+    if col_name in static_cols:
+        return "header_static"
+    if col_name in pre_cols:
+        return "header_pre"
+    return "header_post"
+
+
 def export_results_xlsx(
     results_path: str | Path,
     *,
@@ -464,18 +562,31 @@ def export_results_xlsx(
 ) -> Path:
     """Write one Excel workbook with formatted summary + per-class sheets."""
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.formatting.rule import ColorScaleRule
+    from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
     out_path = Path(out_path)
     report = build_report_tables(results_path, config_path=config_path)
     wb = Workbook()
+    styles = _xlsx_styles()
 
-    title_font = Font(bold=True, size=14)
-    section_font = Font(bold=True, size=12, color="1F4E79")
-    header_font = Font(bold=True, color="FFFFFF")
-    header_fill = PatternFill("solid", fgColor="4472C4")
-    wrap = Alignment(wrap_text=True, vertical="top")
+    static_cols = report.per_class_wide_columns[:5] if report.per_class_wide_columns else []
+    pre_cols = [
+        c
+        for c in report.per_class_wide_columns
+        if "after finetune" not in c and c not in static_cols
+    ]
+    post_cols = [c for c in report.per_class_wide_columns if "after finetune" in c]
+
+    def write_section_banner(ws, row: int, title: str, ncols: int) -> int:
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=max(ncols, 2))
+        cell = ws.cell(row, 1, title)
+        cell.font = styles["section_font"]
+        cell.fill = styles["section_fill"]
+        cell.alignment = styles["wrap"]
+        _apply_cell_style(cell, styles=styles)
+        return row + 1
 
     def write_table(
         ws,
@@ -483,45 +594,86 @@ def export_results_xlsx(
         section_title: str,
         section_desc: str,
         rows: list[dict[str, Any]],
+        *,
+        header_key: str = "header_summary",
     ) -> int:
-        r = start_row
-        ws.cell(r, 1, section_title).font = section_font
-        r += 1
-        ws.cell(r, 1, section_desc).alignment = wrap
-        r += 1
         if not rows:
-            return r + 1
+            return start_row
         cols = list(rows[0].keys())
+        r = write_section_banner(ws, start_row, section_title, len(cols))
+        if section_desc:
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=len(cols))
+            desc_cell = ws.cell(r, 1, section_desc)
+            desc_cell.alignment = styles["wrap"]
+            _apply_cell_style(desc_cell, styles=styles)
+            r += 1
+        header_fill = styles[header_key]
         for c, name in enumerate(cols, start=1):
             cell = ws.cell(r, c, name)
-            cell.font = header_font
+            cell.font = styles["header_font"]
             cell.fill = header_fill
+            cell.alignment = styles["center"]
+            _apply_cell_style(cell, styles=styles, fill=header_fill, font=styles["header_font"])
         r += 1
-        for row in rows:
-            for c, name in enumerate(cols, start=1):
-                ws.cell(r, c, row.get(name, ""))
+        for i, row in enumerate(rows):
+            row_fill = styles["row_alt"] if i % 2 else styles["row_even"]
+            values = _format_row_values(row, cols)
+            for c, (name, val) in enumerate(zip(cols, values), start=1):
+                cell = ws.cell(r, c, val)
+                cell.fill = row_fill
+                fmt = styles["pct_format"] if _is_percent_column(name) else None
+                if name in ("Train images", "Val images", "Round index") and isinstance(
+                    val, (int, float)
+                ):
+                    fmt = styles["int_format"]
+                _apply_cell_style(
+                    cell,
+                    styles=styles,
+                    fill=row_fill,
+                    align=styles["center"] if c > 1 else styles["wrap"],
+                    fmt=fmt,
+                )
+            r += 1
+        return r + 2
+
+    def write_meta_table(ws, start_row: int) -> int:
+        r = write_section_banner(ws, start_row, "Run metadata", 2)
+        for i, (k, v) in enumerate(report.meta_lines):
+            label = ws.cell(r, 1, k)
+            value = ws.cell(r, 2, v)
+            row_fill = styles["row_alt"] if i % 2 else styles["row_even"]
+            label.font = Font(bold=True, size=10)
+            _apply_cell_style(label, styles=styles, fill=styles["meta_label_fill"])
+            _apply_cell_style(value, styles=styles, fill=row_fill, align=styles["wrap"])
             r += 1
         return r + 2
 
     # --- Sheet 1: Summary ---
     ws = wb.active
     ws.title = "Summary"
-    ws.cell(1, 1, "Pruning experiment results").font = title_font
-    ws.cell(2, 1, report.meta_lines[0][1] if report.meta_lines else "")
-    row = 4
-    ws.cell(row, 1, "Run metadata").font = section_font
-    row += 1
-    for c, (k, v) in enumerate(report.meta_lines, start=1):
-        ws.cell(row, 1, k)
-        ws.cell(row, 2, v)
-        row += 1
-    row += 1
+    ws.sheet_view.showGridLines = False
+    exp_name = report.meta_lines[0][1] if report.meta_lines else ""
+    ws.merge_cells("A1:H1")
+    t1 = ws["A1"]
+    t1.value = "Pruning experiment results"
+    t1.font = styles["title_font"]
+    t1.fill = PatternFill("solid", fgColor=_COLOR_TITLE_BG)
+    t1.alignment = styles["wrap"]
 
+    ws.merge_cells("A2:H2")
+    t2 = ws["A2"]
+    t2.value = exp_name
+    t2.font = styles["subtitle_font"]
+    t2.fill = PatternFill("solid", fgColor=_COLOR_TITLE_BG)
+    t2.alignment = styles["wrap"]
+
+    row = 4
+    row = write_meta_table(ws, row)
     row = write_table(
         ws,
         row,
         "Top-1 accuracy after finetune (%)",
-        "Headline result: validation top-1 after each round's finetune.",
+        "Headline result: validation top-1 after each round's finetune (2 decimal places).",
         report.top1_after_finetune,
     )
     row = write_table(
@@ -535,36 +687,131 @@ def export_results_xlsx(
         ws,
         row,
         "Top-1 at round start / after prune / after finetune (%)",
-        "Full accuracy trajectory within each round.",
+        "Full accuracy trajectory within each round — compare prune damage vs finetune recovery.",
         report.top1_all_stages,
     )
     write_table(
         ws,
         row,
         "Accuracy drop vs initial baseline (pp)",
-        "Overall and mean per-class drop; positive = accuracy lost.",
+        "Overall and mean per-class drop; positive values mean accuracy lost.",
         report.top1_drops,
     )
     for col in range(1, 12):
-        ws.column_dimensions[get_column_letter(col)].width = 22
+        ws.column_dimensions[get_column_letter(col)].width = 24
 
     # --- Sheet 2: Per-class ---
     ws2 = wb.create_sheet("Per-class accuracy")
-    ws2.cell(1, 1, "Per-class validation accuracy (%)").font = title_font
-    ws2.cell(
+    ws2.sheet_view.showGridLines = False
+    ncols = max(len(report.per_class_wide_columns), 6)
+    ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
+    pc_title = ws2.cell(1, 1, "Per-class validation accuracy (%)")
+    pc_title.font = styles["title_font"]
+    pc_title.fill = PatternFill("solid", fgColor=_COLOR_TITLE_BG)
+    pc_title.alignment = styles["wrap"]
+
+    ws2.merge_cells(start_row=2, start_column=1, end_row=2, end_column=ncols)
+    pc_sub = ws2.cell(
         2,
         1,
-        "Train/Val images from dataset folders when using data_plugins.imagefolder.",
-    ).alignment = wrap
-    write_table(
-        ws2,
-        4,
-        "All classes",
-        "",
-        report.per_class_wide,
+        "Columns grouped: identity & baseline, then all pre-finetune stages (round start + after prune), "
+        "then all post-finetune (after finetune). Orange = pre-finetune, green = post-finetune.",
     )
-    for col in range(1, min(len(report.per_class_wide_columns) + 1, 40)):
-        ws2.column_dimensions[get_column_letter(col)].width = 18
+    pc_sub.font = Font(size=10, color="404040")
+    pc_sub.alignment = styles["wrap"]
+
+    if report.per_class_wide:
+        cols = report.per_class_wide_columns
+        header_row = 4
+        group_row = 5
+        data_start = 6
+
+        for c, name in enumerate(cols, start=1):
+            key = _header_fill_for_column(name, static_cols, pre_cols)
+            cell = ws2.cell(header_row, c, name)
+            cell.font = styles["header_font"]
+            cell.fill = styles[key]
+            cell.alignment = styles["center"]
+            _apply_cell_style(
+                cell,
+                styles=styles,
+                fill=styles[key],
+                font=styles["header_font"],
+                align=styles["center"],
+            )
+
+        if pre_cols:
+            ws2.merge_cells(
+                start_row=group_row,
+                start_column=len(static_cols) + 1,
+                end_row=group_row,
+                end_column=len(static_cols) + len(pre_cols),
+            )
+            pre_band = ws2.cell(group_row, len(static_cols) + 1, "Pre-finetune (at round start & after prune)")
+            pre_band.font = Font(bold=True, color="FFFFFF", size=10)
+            pre_band.fill = PatternFill("solid", fgColor=_COLOR_HEADER_PRE)
+            pre_band.alignment = styles["center"]
+        if post_cols:
+            start_post = len(static_cols) + len(pre_cols) + 1
+            ws2.merge_cells(
+                start_row=group_row,
+                start_column=start_post,
+                end_row=group_row,
+                end_column=start_post + len(post_cols) - 1,
+            )
+            post_band = ws2.cell(group_row, start_post, "Post-finetune (after finetune)")
+            post_band.font = Font(bold=True, color="FFFFFF", size=10)
+            post_band.fill = PatternFill("solid", fgColor=_COLOR_HEADER_POST)
+            post_band.alignment = styles["center"]
+
+        for i, row in enumerate(report.per_class_wide):
+            excel_row = data_start + i
+            row_fill = styles["row_alt"] if i % 2 else styles["row_even"]
+            values = _format_row_values(row, cols)
+            for c, (name, val) in enumerate(zip(cols, values), start=1):
+                cell = ws2.cell(excel_row, c, val)
+                cell.fill = row_fill
+                fmt = styles["pct_format"] if _is_percent_column(name) else None
+                if name in ("Train images", "Val images") and isinstance(val, (int, float)):
+                    fmt = styles["int_format"]
+                _apply_cell_style(
+                    cell,
+                    styles=styles,
+                    fill=row_fill,
+                    align=styles["center"] if _is_percent_column(name) else styles["wrap"],
+                    fmt=fmt,
+                )
+
+        first_acc_col = len(static_cols) + 1
+        last_col = len(cols)
+        if last_col >= first_acc_col:
+            col_letter_start = get_column_letter(first_acc_col)
+            col_letter_end = get_column_letter(last_col)
+            rng = (
+                f"{col_letter_start}{data_start}:{col_letter_end}"
+                f"{data_start + len(report.per_class_wide) - 1}"
+            )
+            ws2.conditional_formatting.add(
+                rng,
+                ColorScaleRule(
+                    start_type="num",
+                    start_value=0,
+                    start_color="F8696B",
+                    mid_type="num",
+                    mid_value=50,
+                    mid_color="FFEB84",
+                    end_type="num",
+                    end_value=100,
+                    end_color="63BE7B",
+                ),
+            )
+
+        ws2.freeze_panes = ws2.cell(data_start, len(static_cols) + 1)
+
+    for col in range(1, min(len(report.per_class_wide_columns) + 1, 60)):
+        letter = get_column_letter(col)
+        width = 14 if col <= 4 else 20
+        ws2.column_dimensions[letter].width = width
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
