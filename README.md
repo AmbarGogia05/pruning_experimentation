@@ -133,6 +133,13 @@ Every full experiment follows the same order:
 - `checkpoints/post_finetune_r{k}/{stem}.pt` (model + optimizer for resume **within** that finetune block)
 - Legacy aliases `post_prune/` and `post_finetune/` point at the **last** round
 
+Each `.pt` file includes **`model_object`** (full pruned `nn.Module`), **`architecture`** (per-tensor shapes), and a sidecar **`{stem}.pt.architecture.json`** for quick inspection. Use these for inference — do not replay the prune schedule.
+
+```bash
+python infer.py --config configs/simpsons/resnet_prune_1.yaml \\
+  --checkpoint checkpoints/post_finetune_r7/resnet_prune_1.pt
+```
+
 **Live monitoring** (default `output.live_results: true`): `results/{stem}.json` is rewritten after each milestone (baseline, after each prune, after each finetune) and optionally after every training epoch (`flush_each_epoch: true`). `metadata.status` is `running` until the run finishes (`complete`). Ctrl+C saves `interrupted` partial results.
 
 **TensorBoard** (default `output.tensorboard.enabled: true`):
@@ -366,11 +373,15 @@ Each checkpoint (`.pt`) contains:
 
 | Field | Description |
 |-------|-------------|
-| `model` | `state_dict` |
+| `model` | `state_dict` (backward compatible) |
+| `model_object` | Full pruned module — **use for inference / exact reload** |
+| `architecture` | Param count + `state_dict_shapes` metadata |
 | `optimizer` | `state_dict` (when saved after a training stage) |
 | `epoch` | Last / best epoch index |
 | `stage` | e.g. `post_adapt`, `post_finetune` |
-| `train_stats` | Loss history, early-stopping info |
+| `train_stats` | Loss history, early-stopping info (when applicable) |
+
+Sidecar: `{stem}.pt.architecture.json` — same shape summary, human-readable.
 
 | Stage | Optimizer saved? | Notes |
 |-------|------------------|-------|
@@ -393,13 +404,13 @@ Loads model + optimizer, runs more epochs (respects `early_stopping` in config i
 **Load manually in Python:**
 
 ```python
-from prune_runner.train.checkpoint import load_training_checkpoint
-from prune_runner.train.loop import make_optimizer
-from prune_runner.train.config import TrainConfig
+from prune_runner.train.checkpoint import load_model_from_checkpoint
 
-optimizer = make_optimizer(model, TrainConfig.from_section(cfg.section("finetune")))
-payload = load_training_checkpoint("checkpoints/post_finetune/my_run.pt", model, optimizer)
-start_epoch = payload["epoch"]
+model, payload = load_model_from_checkpoint(
+    "checkpoints/post_finetune_r7/resnet_prune_1.pt",
+    device="cuda",
+)
+# payload["architecture"]["state_dict_shapes"]  # inspect pruned shapes
 ```
 
 ---

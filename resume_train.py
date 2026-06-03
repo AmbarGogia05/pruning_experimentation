@@ -23,7 +23,7 @@ from prune_runner.eval.run_eval import run_eval
 from prune_runner.model.build import build_model
 from prune_runner.pipeline import _load_dataloaders
 from prune_runner.registry import ensure_project_on_path
-from prune_runner.train.checkpoint import load_training_checkpoint, save_stage_checkpoint
+from prune_runner.train.checkpoint import load_model_from_checkpoint, save_stage_checkpoint
 from prune_runner.train.config import TrainConfig
 from prune_runner.train.loop import train_with_config, make_optimizer
 from prune_runner.train.step import get_training_step
@@ -45,7 +45,6 @@ def main() -> None:
     device = pick_device(str(run_cfg.get("device", "auto")))
 
     built = build_model(cfg, device)
-    model = built.model.to(device)
     train_loader, val_loader, data_meta = _load_dataloaders(cfg)
     num_classes = built.num_classes or data_meta.get("num_classes")
     step_fn = get_training_step(built.training_module)
@@ -54,8 +53,17 @@ def main() -> None:
     if args.epochs is not None:
         train_cfg.epochs = args.epochs
 
+    model, payload = load_model_from_checkpoint(
+        args.checkpoint,
+        device=device,
+        model_template=built.model,
+    )
     optimizer = make_optimizer(model, train_cfg)
-    payload = load_training_checkpoint(args.checkpoint, model, optimizer)
+    if payload.get("optimizer") is not None:
+        try:
+            optimizer.load_state_dict(payload["optimizer"])
+        except (ValueError, RuntimeError) as exc:
+            print(f"Warning: could not restore optimizer state ({exc}); using fresh optimizer.")
     start_epoch = int(payload.get("epoch", 0))
 
     def eval_fn():

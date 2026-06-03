@@ -60,7 +60,7 @@ function RUN_EXPERIMENT(config_path, dry_run):
         else:
             TRAINABLE_ALL(model)
         stats ← TRAIN_STAGE(model, section="pre_adapt")
-        SAVE checkpoint post_adapt (model + optimizer)
+        SAVE checkpoint post_adapt (model_object + architecture + optimizer)
         results.finetune.pre_adapt ← stats
 
     TRAINABLE_ALL(model)
@@ -84,13 +84,14 @@ function RUN_EXPERIMENT(config_path, dry_run):
         round_rec.model_after_prune ← PARAMS + FLOPS vs initial
         round_rec.params_after_prune / compute_after_prune ← shorthand copies
 
-        SAVE checkpoint post_prune_r{round_idx} (model only, no optimizer)
+        SAVE checkpoint post_prune_r{round_idx} (model_object + state_dict + architecture JSON sidecar; no optimizer)
 
         if finetune_enabled:
             stats ← TRAIN_STAGE(model, section="finetune", optimizer=None)  # fresh optimizer
             round_rec.finetune ← stats (includes per-epoch history)
             round_rec.eval_after_finetune ← EVAL(model, val_loader)
             round_rec.model_after_finetune ← PARAMS + FLOPS vs initial
+            SAVE checkpoint post_finetune_r{round_idx} (model_object + architecture + optimizer)
 
         APPEND round_rec to results.rounds
 
@@ -407,23 +408,28 @@ Detection has **no** built-in mAP; you must provide `metrics/*` plugins.
 
 ### Intent
 
-Continue **same architecture** training from `post_adapt` or `post_finetune` checkpoint (model + optimizer).
+Continue training from `post_adapt` or `post_finetune` checkpoint. Checkpoints store **`model_object`** (exact pruned module), **`architecture`**, and optional optimizer state.
 
 ### Pseudocode
 
 ```
 function RESUME_TRAIN(config, checkpoint_path, extra_epochs optional):
-    model ← BUILD_MODEL(config)
+    payload ← TORCH_LOAD(checkpoint_path)
+    if payload.model_object:
+        model ← payload.model_object.to(device)
+    else:
+        model ← BUILD_MODEL(config)  # legacy: must match shapes
+        model.load_state_dict(payload.model)
     optimizer ← NEW_OPTIMIZER(model, finetune or pre_adapt section)
-    payload ← LOAD(checkpoint_path, model, optimizer)
-    start_epoch ← payload.epoch
+    TRY optimizer.load_state_dict(payload.optimizer)
 
-    TRAIN_WITH_CONFIG(..., start_epoch=start_epoch, optimizer=optimizer,
-                      epochs=extra_epochs or cfg.epochs)
-    SAVE new checkpoint
+    TRAIN_WITH_CONFIG(..., start_epoch=payload.epoch, optimizer=optimizer, ...)
+    SAVE checkpoint (model_object + architecture + optimizer)
 ```
 
-**Cannot** resume from `post_prune_*` into training without accepting that optimizer state was not saved and shapes may need a fresh optimizer if you pruned again elsewhere.
+**Inference:** `load_model_from_checkpoint(path)` or `python infer.py` — no prune replay.
+
+**Cannot** resume from `post_prune_*` for finetune without a fresh optimizer; use `post_finetune_*` or load `model_object` from `post_prune_*` for eval-only.
 
 ---
 
