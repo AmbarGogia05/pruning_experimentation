@@ -58,7 +58,11 @@ python plot_results.py results/*.json --sweep --also-single
 
 ## Visualize results
 
-After `run.py` finishes, open `results/{config_stem}.json`. Use `plot_results.py` (requires `matplotlib`).
+After `run.py` finishes, open `results/{config_stem}.json`.
+
+**Report (one file):** `python export_results.py results/{stem}.json` → `tables/{stem}_report.xlsx` (Summary + per-class sheets, labelled tables). Add `--format csv` for a single CSV. Class counts use `metadata.config_path` when `data_plugins.imagefolder` is configured.
+
+**Plots:** `plot_results.py` (requires `matplotlib`).
 
 ### Single run → `figures/{stem}/`
 
@@ -169,6 +173,7 @@ The **git repo** is named `pruning_experimentation/`. The **Python package** ins
 | `prune_runner/` | Rarely | Core Python package (pipeline, prune, eval) |
 | `run.py` | No | CLI entrypoint |
 | `plot_results.py` | No | Plot `results/*.json` → `figures/` |
+| `export_results.py` | No | Export `results/*.json` → one `tables/<stem>_report.xlsx` (or `.csv`) |
 | `list_modules.py` | No | List prunable layer names |
 | `results/` | Auto | Experiment JSON (gitignored) |
 | `figures/` | Auto | Plots from `plot_results.py` (gitignored) |
