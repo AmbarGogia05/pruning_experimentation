@@ -138,11 +138,11 @@ Every full experiment follows the same order:
 **TensorBoard** (default `output.tensorboard.enabled: true`):
 
 ```bash
-tensorboard --logdir runs/
-# or the path in metadata.tensorboard_log_dir inside the JSON
+tensorboard --logdir runs/resnet_prune_1
+# log_dir in YAML is a parent; each run writes to {log_dir}/{config_stem}/
 ```
 
-Scalars include top-1 at each stage, per-class drop summaries, params/FLOPs, and per-epoch train loss / val top-1 during finetune.
+**Scalars (one curve per tag across prune rounds):** `eval/after_prune/top1`, `eval/after_finetune/top1`, `model/after_prune/params`, etc. (x-axis = cumulative prune step). **Per-epoch finetune:** `finetune/train_loss`, `finetune/val_loss`, `finetune/val_top1` (x-axis = round×10000 + epoch). Refresh TensorBoard or enable auto-reload to see live points during training.
 
 Set `output.overwrite_results: false` to fall back to suffixed JSON names (`stem_001.json`) when the file already exists. Checkpoints still use suffixes when colliding.
 

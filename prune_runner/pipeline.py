@@ -12,7 +12,7 @@ from prune_runner.model.build import build_model
 from prune_runner.pruning.pruner import structured_prune
 from prune_runner.pruning.schedule import cumulative_prune_targets, round_prune_ratio
 from prune_runner.registry import ensure_project_on_path, load_plugin
-from prune_runner.monitor import ExperimentMonitor
+from prune_runner.monitor import ExperimentMonitor, trajectory_step
 from prune_runner.results.flops import measure_compute
 from prune_runner.results.writer import save_results
 from prune_runner.train.checkpoint import save_stage_checkpoint
@@ -370,11 +370,11 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             per_class_drop=round_rec["per_class_drop"].get("after_prune_vs_initial"),
         )
         monitor.log_model_stats(
-            f"round_{round_idx}_after_prune",
+            "after_prune",
             params=snap_prune["params"],
             flops=float(snap_prune["flops"]),
             param_fraction_removed=snap_prune.get("param_fraction_removed_vs_initial"),
-            step=int(cumulative * 1000) + round_idx,
+            step=trajectory_step(cumulative, round_idx),
         )
         monitor.flush(f"round_{round_idx}_after_prune")
 
@@ -449,11 +449,11 @@ def run_experiment(config_path: str | Path, dry_run: bool = False) -> dict[str, 
             if round_rec.get("model", {}).get("after_finetune"):
                 snap_ft = round_rec["model"]["after_finetune"]
                 monitor.log_model_stats(
-                    f"round_{round_idx}_after_finetune",
+                    "after_finetune",
                     params=snap_ft["params"],
                     flops=float(snap_ft["flops"]),
                     param_fraction_removed=snap_ft.get("param_fraction_removed_vs_initial"),
-                    step=int(cumulative * 1000) + round_idx,
+                    step=trajectory_step(cumulative, round_idx),
                 )
         monitor.flush(f"round_{round_idx}_complete")
 
